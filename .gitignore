@@ -13,7 +13,10 @@ tests/unit/test_runner
 tests/unit/*.o
 .DS_Store
 *.img
-!windows95b/*.img
+*.iso
 __pycache__/
 *.pyc
 .vscode/
+.claude/
+.harness-mem/
+out/
