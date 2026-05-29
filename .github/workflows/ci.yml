@@ -1,0 +1,63 @@
+# CI workflow for tiny386-pager
+# Three required jobs: build-host, test-unit, lint
+# NOTE: To enforce these as required status checks, go to GitHub ->
+#   Settings -> Branches -> Branch protection rules -> main ->
+#   enable "Require status checks to pass" and add:
+#     build-host, test-unit, lint
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-host:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL 1.2
+        run: sudo apt-get update && sudo apt-get install -y libsdl1.2-dev libsdl-dev
+      - name: Build host binary
+        run: make host
+      - name: Smoke test --help
+        run: ./tiny386-host --help
+
+  test-unit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run unit tests
+        run: make test-unit
+      - name: Assert zero failures
+        run: make test-unit 2>&1 | grep "0 failed"
+
+  lint:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cppcheck
+        run: sudo apt-get update && sudo apt-get install -y cppcheck
+      - name: Lint core/
+        run: |
+          cppcheck --error-exitcode=1 --suppress=missingInclude \
+            --suppress=unusedFunction --suppress=unmatchedSuppression \
+            -DHOST_BUILD core/ 2>&1 | tee cppcheck-core.txt
+          # Allow warnings, only fail on errors
+      - name: Lint esp/main/
+        run: |
+          cppcheck --error-exitcode=1 --suppress=missingInclude \
+            --suppress=unusedFunction --suppress=unmatchedSuppression \
+            -DBUILD_ESP32 -DUSE_ES8311 -DUSE_LCD_ST7796 esp/main/ 2>&1 | tee cppcheck-esp.txt
+      - name: Upload lint results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cppcheck-results
+          path: "*.txt"
