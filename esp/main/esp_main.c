@@ -120,6 +120,9 @@ void power_init(i2c_master_bus_handle_t bus);   /* task 5.1 — power.c */
 void lora_init(void);                            /* task 6.1 — lora.c  */
 void rtc_sync_cmos(void *pc, i2c_master_bus_handle_t bus); /* task 7.1 — rtc.c */
 
+/* File-scope I2C bus handle so pc_main() can call rtc_sync_cmos() */
+static i2c_master_bus_handle_t g_i2c_bus;
+
 /* ------------------------------------------------------------------ */
 /* Platform HAL stubs required by pc.h / core                          */
 /* ------------------------------------------------------------------ */
@@ -365,8 +368,7 @@ static int pc_main(const char *file)
     globals.mouse = pc->mouse;
 
     /* Sync hardware RTC → PC CMOS registers (task 7.1) */
-    /* rtc_sync_cmos(pc, i2c_bus_handle) called here — i2c_bus is in app_main scope;
-     * use a global handle exposed by power.c or pass directly after 7.1 lands */
+    rtc_sync_cmos(pc, g_i2c_bus);
 
     /* Wire the PC audio mixer (SB16 + OPL2 + PC speaker) into the I2S task.
      * esp_mixer_adapter bridges mixer_cb_t (int16 count) to mixer_callback
@@ -448,8 +450,8 @@ void app_main(void)
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
-    i2c_master_bus_handle_t i2c_bus;
-    i2c_new_master_bus(&i2c_cfg, &i2c_bus);
+    i2c_new_master_bus(&i2c_cfg, &g_i2c_bus);
+    i2c_master_bus_handle_t i2c_bus = g_i2c_bus;
     kbd_init(i2c_bus, kbd_inject_scancode, kbd_special);
     rotary_init();
     audio_init(i2c_bus);
