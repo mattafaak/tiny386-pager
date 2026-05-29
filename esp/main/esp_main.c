@@ -310,6 +310,21 @@ static void redraw(void *opaque, int x, int y, int w, int h)
 }
 
 /* ------------------------------------------------------------------ */
+/* Audio mixer adapter                                                 */
+/*                                                                     */
+/* mixer_cb_t expects (void *pc, int16_t *buf, int len) where len is  */
+/* the number of int16_t values (AUDIO_BUF_SAMPLES = 256).            */
+/* mixer_callback() from core/pc.h expects (void *opaque, uint8_t    */
+/* *stream, int free) where free is a byte count.                     */
+/* This shim converts: byte_count = len * sizeof(int16_t).            */
+/* MIXER_BUF_LEN must be >= len/2 (set to 256 in CMakeLists).        */
+/* ------------------------------------------------------------------ */
+static void esp_mixer_adapter(void *pc, int16_t *buf, int len)
+{
+    mixer_callback(pc, (uint8_t *)buf, len * (int)sizeof(int16_t));
+}
+
+/* ------------------------------------------------------------------ */
 /* PC main loop (runs on Core 1 via i386_task)                         */
 /* ------------------------------------------------------------------ */
 
@@ -344,6 +359,12 @@ static int pc_main(const char *file)
     globals.pc    = pc;
     globals.kbd   = pc->kbd;
     globals.mouse = pc->mouse;
+
+    /* Wire the PC audio mixer (SB16 + OPL2 + PC speaker) into the I2S task.
+     * esp_mixer_adapter bridges mixer_cb_t (int16 count) to mixer_callback
+     * (byte count).  Must be set before EVENT_PC_READY so the i2s_task
+     * never sees a valid ctx with a NULL callback. */
+    audio_set_mixer(esp_mixer_adapter, pc);
 
     /* Signal vga_task (and any other waiters) that the PC is ready */
     xEventGroupSetBits(global_event_group, EVENT_PC_READY);

@@ -44,6 +44,7 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     LCD_WIDTH=480
     LCD_HEIGHT=222
     BPP=16
+    MIXER_BUF_LEN=256   # 128 stereo frames × 2 bytes/sample; needed for i2s_task 128-frame buffers
 )
 
 # Force-include the board header for all sources (provides IRAM_ATTR_CPU_EXEC1 etc.)
