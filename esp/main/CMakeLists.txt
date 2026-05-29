@@ -9,7 +9,7 @@ set(PLATFORM_SRCS
     storage.c
     lcd_st7796.c # added by task 2.1
     # i2s.c       # added by task 4.1
-    # keyboard.c  # added by task 3.1
+    keyboard.c  # added by task 3.1
     # power.c     # added by task 5.1
     # lora.c      # added by task 6.1
     # osd.c       # added by task 5.2

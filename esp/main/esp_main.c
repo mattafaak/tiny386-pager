@@ -15,8 +15,18 @@
 #include "lcd_st7796.h"
 #include "common.h"
 #include "pc.h"
+#include "keyboard.h"
 
 static const char *TAG = "tiny386";
+
+/* ------------------------------------------------------------------
+ * Keyboard event stub — replaced by scancode injection in task 3.3
+ * ------------------------------------------------------------------ */
+static void kbd_event_stub(uint8_t row, uint8_t col, bool pressed)
+{
+    /* replaced by scancode injection in task 3.3 */
+    (void)row; (void)col; (void)pressed;
+}
 
 /* ------------------------------------------------------------------ */
 /* Globals (declared extern in common.h)                               */
@@ -322,6 +332,19 @@ void app_main(void)
 
     storage_init();
     lcd_init();
+
+    /* Init shared I2C bus for keyboard, RTC, IMU, etc. */
+    i2c_master_bus_config_t i2c_cfg = {
+        .i2c_port          = I2C_NUM_0,
+        .sda_io_num        = TCA8418_SDA,
+        .scl_io_num        = TCA8418_SCL,
+        .clk_source        = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t i2c_bus;
+    i2c_new_master_bus(&i2c_cfg, &i2c_bus);
+    kbd_init(i2c_bus, kbd_event_stub);
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */
     esp_psram_init();
