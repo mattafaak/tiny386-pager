@@ -1,0 +1,58 @@
+set(CORE_DIR "../../core")
+
+# Collect core emulator sources
+file(GLOB CORE_SRCS "${CORE_DIR}/*.c")
+
+# Platform-specific sources (initially just placeholders)
+set(PLATFORM_SRCS
+    esp_main.c
+    # storage.c   # added by task 1.5
+    # lcd_st7796.c # added by task 2.1
+    # i2s.c       # added by task 4.1
+    # keyboard.c  # added by task 3.1
+    # power.c     # added by task 5.1
+    # lora.c      # added by task 6.1
+    # osd.c       # added by task 5.2
+)
+
+idf_component_register(
+    SRCS ${CORE_SRCS} ${PLATFORM_SRCS}
+    INCLUDE_DIRS "." "${CORE_DIR}"
+    REQUIRES
+        esp_psram
+        esp_partition
+        driver
+        freertos
+        esp_system
+        fatfs
+        sdmmc
+        nvs_flash
+        esp_wifi
+        esp_event
+        esp_netif
+        esp_timer
+)
+
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    BUILD_ESP32
+    USE_LCD_ST7796
+    USE_ES8311
+    SWAP_BYTEORDER_BPP16
+    LCD_WIDTH=480
+    LCD_HEIGHT=222
+    BPP=16
+)
+
+# Force-include the board header for all sources (provides IRAM_ATTR_CPU_EXEC1 etc.)
+add_definitions(-include ${CMAKE_CURRENT_SOURCE_DIR}/board_lora_pager.h)
+
+# Suppress warnings-as-errors for vendored core files (same approach as upstream tiny386)
+foreach(CORE_SRC ${CORE_SRCS})
+    set_source_files_properties("${CORE_SRC}" PROPERTIES COMPILE_FLAGS "-Wno-all -Wno-extra")
+endforeach()
+
+# Extra optimisation flags for hot paths (mirrors upstream)
+set_source_files_properties("${CORE_DIR}/i386.c" PROPERTIES COMPILE_FLAGS "-Wno-all -Wno-extra -O3")
+set_source_files_properties("${CORE_DIR}/vga.c"  PROPERTIES COMPILE_FLAGS "-Wno-all -Wno-extra -O3")
+set_source_files_properties("${CORE_DIR}/pc.c"   PROPERTIES COMPILE_FLAGS "-Wno-all -Wno-extra -O3")
+set_source_files_properties("${CORE_DIR}/fmopl.c" PROPERTIES COMPILE_FLAGS "-Wno-all -Wno-extra -fsingle-precision-constant")
