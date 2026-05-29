@@ -7,7 +7,7 @@ file(GLOB CORE_SRCS "${CORE_DIR}/*.c")
 set(PLATFORM_SRCS
     esp_main.c
     storage.c
-    # lcd_st7796.c # added by task 2.1
+    lcd_st7796.c # added by task 2.1
     # i2s.c       # added by task 4.1
     # keyboard.c  # added by task 3.1
     # power.c     # added by task 5.1
@@ -32,6 +32,7 @@ idf_component_register(
         esp_event
         esp_netif
         esp_timer
+        esp_lcd
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
