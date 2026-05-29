@@ -119,6 +119,9 @@ void storage_init(void);
 void power_init(i2c_master_bus_handle_t bus);   /* task 5.1 — power.c */
 void lora_init(void);                            /* task 6.1 — lora.c  */
 void rtc_sync_cmos(void *pc, i2c_master_bus_handle_t bus); /* task 7.1 — rtc.c */
+void haptic_init(i2c_master_bus_handle_t bus);              /* task 7.3 — haptic.c */
+void haptic_click(void);                                    /* task 7.3 — haptic.c */
+void osd_init(void);                                        /* task 5.2 — osd.c */
 
 /* File-scope I2C bus handle so pc_main() can call rtc_sync_cmos() */
 static i2c_master_bus_handle_t g_i2c_bus;
@@ -456,6 +459,8 @@ void app_main(void)
     rotary_init();
     audio_init(i2c_bus);
     power_init(i2c_bus);
+    haptic_init(i2c_bus);
+    osd_init();
     lora_init();
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */

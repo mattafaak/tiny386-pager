@@ -14,7 +14,8 @@ set(PLATFORM_SRCS
     power.c     # added by task 5.1 (stub → real implementation)
     lora.c      # added by task 6.1 (stub → real implementation)
     rtc.c       # added by task 7.1 (stub → real implementation)
-    # osd.c       # added by task 5.2
+    haptic.c    # added by task 7.3 (stub → real implementation)
+    osd.c       # added by tasks 4.3, 5.2 (stub → real implementation)
 )
 
 idf_component_register(
