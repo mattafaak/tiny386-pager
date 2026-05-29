@@ -11,6 +11,7 @@
  */
 
 #include <string.h>
+#include <inttypes.h>
 #include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -104,7 +105,7 @@ void storage_init(void)
     if (ret == ESP_OK && card != NULL) {
         uint64_t size_mb = ((uint64_t)card->csd.capacity * card->csd.sector_size)
                            / (1024ULL * 1024ULL);
-        ESP_LOGI(TAG, "SD mounted at /sdcard, size: %llu MB", size_mb);
+        ESP_LOGI(TAG, "SD mounted at /sdcard, size: %" PRIu64 " MB", size_mb);
         rawsd = card;
         sd_mount_ok = true;
     } else {
