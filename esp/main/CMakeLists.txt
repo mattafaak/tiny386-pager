@@ -6,7 +6,7 @@ file(GLOB CORE_SRCS "${CORE_DIR}/*.c")
 # Platform-specific sources (initially just placeholders)
 set(PLATFORM_SRCS
     esp_main.c
-    # storage.c   # added by task 1.5
+    storage.c
     # lcd_st7796.c # added by task 2.1
     # i2s.c       # added by task 4.1
     # keyboard.c  # added by task 3.1
@@ -26,6 +26,7 @@ idf_component_register(
         esp_system
         fatfs
         sdmmc
+        vfs
         nvs_flash
         esp_wifi
         esp_event

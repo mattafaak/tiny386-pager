@@ -9,6 +9,9 @@
 
 static const char *TAG = "tiny386";
 
+/* Forward declarations for platform drivers */
+void storage_init(void);
+
 /* Stub implementations — replaced by real drivers in later tasks */
 uint32_t get_uticks(void) { return (uint32_t)esp_timer_get_time(); }
 void *bigmalloc(size_t size) { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM); }
@@ -18,5 +21,6 @@ void lcd_draw(int x1, int y1, int x2, int y2, void *src) { (void)x1; (void)y1; (
 
 void app_main(void) {
     ESP_LOGI(TAG, "tiny386-pager: initializing (stub)");
-    /* Full initialization in tasks 1.5, 2.1, 3.1, 4.1, 5.1, 6.1 */
+    storage_init();
+    /* Full initialization in tasks 2.1, 3.1, 4.1, 5.1, 6.1 */
 }
