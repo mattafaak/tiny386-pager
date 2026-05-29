@@ -29,6 +29,61 @@ static const char *TAG = "tiny386";
  * 0xE0 prefix byte before the make/break code, per XT set-1 spec.
  * Guards against calls before pc_main() has initialised globals.pc.
  * ------------------------------------------------------------------ */
+/*
+ * kbd_special — handles special combo actions raised by the Fn-key state
+ * machine in keyboard.c.  For Ctrl+Alt+Del we inject the full XT set-1
+ * make/break sequence directly via ps2_put_keycode().
+ *
+ * XT set-1 Ctrl+Alt+Del sequence:
+ *   Ctrl make   0x1D
+ *   Alt  make   0x38
+ *   Del  make   0xE0, 0x53
+ *   Del  break  0xE0, 0xD3  (0x53 | 0x80)
+ *   Alt  break  0xB8        (0x38 | 0x80)
+ *   Ctrl break  0x9D        (0x1D | 0x80)
+ */
+static void kbd_special(kbd_action_t action)
+{
+    PC *pc = (PC *)globals.pc;
+    if (!pc || !pc->kbd) {
+        return; /* PC not yet initialised — drop the request */
+    }
+
+    switch (action) {
+    case KBD_ACTION_CTRLALTDEL:
+        /* Ctrl make */
+        ps2_put_keycode(pc->kbd, 1, 0x1D);
+        /* Alt make */
+        ps2_put_keycode(pc->kbd, 1, 0x38);
+        /* Del make (extended) */
+        ps2_put_keycode(pc->kbd, 1, 0xE0);
+        ps2_put_keycode(pc->kbd, 1, 0x53);
+        /* Del break (extended) */
+        ps2_put_keycode(pc->kbd, 0, 0xE0);
+        ps2_put_keycode(pc->kbd, 0, 0x53);
+        /* Alt break */
+        ps2_put_keycode(pc->kbd, 0, 0x38);
+        /* Ctrl break */
+        ps2_put_keycode(pc->kbd, 0, 0x1D);
+        ESP_LOGI(TAG, "kbd_special: Ctrl+Alt+Del injected");
+        break;
+
+    case KBD_ACTION_OSD_VOLUME:
+        /* TODO(task-future): signal volume OSD task */
+        ESP_LOGI(TAG, "kbd_special: volume OSD requested (stub)");
+        break;
+
+    case KBD_ACTION_OSD_FULLSCREEN:
+        /* TODO(task-future): signal fullscreen OSD task */
+        ESP_LOGI(TAG, "kbd_special: fullscreen OSD requested (stub)");
+        break;
+
+    default:
+        ESP_LOGW(TAG, "kbd_special: unknown action %d", (int)action);
+        break;
+    }
+}
+
 static void kbd_inject_scancode(uint8_t row, uint8_t col, bool pressed)
 {
     uint8_t sc  = 0;
@@ -366,7 +421,7 @@ void app_main(void)
     };
     i2c_master_bus_handle_t i2c_bus;
     i2c_new_master_bus(&i2c_cfg, &i2c_bus);
-    kbd_init(i2c_bus, kbd_inject_scancode);
+    kbd_init(i2c_bus, kbd_inject_scancode, kbd_special);
     audio_init(i2c_bus);
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */

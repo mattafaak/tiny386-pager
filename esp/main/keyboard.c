@@ -37,6 +37,12 @@ static SemaphoreHandle_t kbd_sem;
 /* Callback to inject key events — set by kbd_init(), called from kbd_task() */
 static void (*kbd_event_cb)(uint8_t row, uint8_t col, bool pressed) = NULL;
 
+/* Callback for special combo actions (Ctrl+Alt+Del, OSD toggles) */
+static void (*kbd_special_cb)(kbd_action_t action) = NULL;
+
+/* Fn modifier state — true while the Fn key (row=3, col=0) is held */
+static bool fn_held = false;
+
 /* ------------------------------------------------------------------
  * Low-level I2C register access
  * ------------------------------------------------------------------ */
@@ -133,6 +139,38 @@ void kbd_task(void *arg)
             ESP_LOGD(TAG, "key row=%d col=%d pressed=%d (code=%d)",
                      row, col, (int)pressed, keycode);
 
+            /* --- Fn key modifier (row=3, col=0) -------------------------------- */
+            if (row == 3 && col == 0) {
+                fn_held = pressed;
+                continue; /* never pass Fn itself to the normal callback */
+            }
+
+            /* --- Fn combo interception (key-down only) ------------------------- */
+            if (fn_held && pressed) {
+                if ((row == 0 && col == 1) || (row == 2 && col == 8)) {
+                    /* Fn+W or Fn+. → Ctrl+Alt+Del */
+                    if (kbd_special_cb) {
+                        kbd_special_cb(KBD_ACTION_CTRLALTDEL);
+                    }
+                    continue;
+                }
+                if (row == 3 && col == 5) {
+                    /* Fn+, → volume OSD */
+                    if (kbd_special_cb) {
+                        kbd_special_cb(KBD_ACTION_OSD_VOLUME);
+                    }
+                    continue;
+                }
+                if (row == 3 && col == 3) {
+                    /* Fn+Space → fullscreen OSD */
+                    if (kbd_special_cb) {
+                        kbd_special_cb(KBD_ACTION_OSD_FULLSCREEN);
+                    }
+                    continue;
+                }
+                /* Any other Fn+key falls through to the normal callback */
+            }
+
             if (kbd_event_cb) {
                 kbd_event_cb(row, col, pressed);
             }
@@ -148,10 +186,12 @@ void kbd_task(void *arg)
  * ------------------------------------------------------------------ */
 
 bool kbd_init(i2c_master_bus_handle_t bus,
-              void (*event_cb)(uint8_t row, uint8_t col, bool pressed))
+              void (*event_cb)(uint8_t row, uint8_t col, bool pressed),
+              void (*special_cb)(kbd_action_t action))
 {
     i2c_bus = bus;
-    kbd_event_cb = event_cb;
+    kbd_event_cb    = event_cb;
+    kbd_special_cb  = special_cb;
     kbd_sem = xSemaphoreCreateBinary();
     if (!kbd_sem) {
         ESP_LOGE(TAG, "kbd_init: failed to create semaphore");
