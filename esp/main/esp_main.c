@@ -13,6 +13,7 @@
 #include "esp_heap_caps.h"
 #include "esp_psram.h"
 #include "esp_cpu.h"
+#include "esp_partition.h"
 #include "board_lora_pager.h"
 #include "lcd_st7796.h"
 #include "common.h"
@@ -230,25 +231,43 @@ int load_rom(void *phys_mem, const char *file, uword addr, int backward)
 {
     if (!file || !file[0]) return -1;
     FILE *fp = fopen(file, "rb");
-    if (!fp) {
-        ESP_LOGE(TAG, "load_rom: cannot open '%s'", file);
+    if (fp) {
+        fseek(fp, 0, SEEK_END);
+        int len = (int)ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        uint8_t *dst = (uint8_t *)phys_mem + addr;
+        if (backward)
+            dst = (uint8_t *)phys_mem + addr - len;
+        int n = (int)fread(dst, 1, len, fp);
+        fclose(fp);
+        if (n != len) {
+            ESP_LOGE(TAG, "load_rom: short read from '%s' (%d/%d)", file, n, len);
+            return -1;
+        }
+        ESP_LOGI(TAG, "load_rom: loaded '%s' (%d bytes) @ 0x%05x", file, len, (unsigned)addr);
+        return len;
+    }
+
+    /* File not found — try the matching flash partition (e.g. "bios.bin", "vgabios.bin") */
+    const char *part_name = strrchr(file, '/');
+    part_name = part_name ? part_name + 1 : file;
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, part_name);
+    if (!part) {
+        ESP_LOGE(TAG, "load_rom: cannot open '%s' and no flash partition '%s'", file, part_name);
         return -1;
     }
-    fseek(fp, 0, SEEK_END);
-    int len = (int)ftell(fp);
-    fseek(fp, 0, SEEK_SET);
+    int len = (int)part->size;
     uint8_t *dst = (uint8_t *)phys_mem + addr;
-    if (backward) {
-        /* ROM loaded at end of 1 MB: adjust for size */
+    if (backward)
         dst = (uint8_t *)phys_mem + addr - len;
-    }
-    int n = (int)fread(dst, 1, len, fp);
-    fclose(fp);
-    if (n != len) {
-        ESP_LOGE(TAG, "load_rom: short read from '%s' (%d/%d)", file, n, len);
+    esp_err_t ret = esp_partition_read(part, 0, dst, (size_t)len);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "load_rom: flash partition '%s' read failed: %s", part_name, esp_err_to_name(ret));
         return -1;
     }
-    ESP_LOGI(TAG, "load_rom: loaded '%s' (%d bytes) @ 0x%05x", file, len, (unsigned)addr);
+    ESP_LOGI(TAG, "load_rom: loaded '%s' from flash (%d bytes) @ 0x%05x",
+             part_name, len, (unsigned)(backward ? addr - len : addr));
     return len;
 }
 
@@ -316,12 +335,21 @@ void *pcmalloc(long size)
 }
 
 /* ------------------------------------------------------------------ */
-/* DMA-capable allocator for frame buffer (internal DRAM only)         */
+/* Frame buffer allocator                                              */
+/* Large buffers (full fb, >64 KB) live in PSRAM — CPU-only access.  */
+/* Small buffers (stripe fb1, <64 KB) stay in internal DMA SRAM so   */
+/* esp_lcd_panel_draw_bitmap can DMA them directly to the LCD.        */
 /* ------------------------------------------------------------------ */
 void *fbmalloc(long size)
 {
-    void *p = heap_caps_calloc(1, (size_t)size,
-                               MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    void *p;
+    if (size > 64 * 1024) {
+        p = heap_caps_calloc(1, (size_t)size, MALLOC_CAP_SPIRAM);
+    } else {
+        p = heap_caps_calloc(1, (size_t)size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!p)
+            p = heap_caps_calloc(1, (size_t)size, MALLOC_CAP_SPIRAM);
+    }
     if (!p) {
         ESP_LOGE("fb", "fbmalloc failed: %ld bytes", size);
         abort();
@@ -435,7 +463,7 @@ static int pc_main(const char *file)
     PCConfig conf;
     memset(&conf, 0, sizeof(conf));
     /* Sensible defaults in case the INI file is absent or incomplete */
-    conf.mem_size     = 8 * 1024 * 1024;
+    conf.mem_size     = 5 * 1024 * 1024;
     conf.vga_mem_size = 256 * 1024;
     conf.cpu_gen      = 4;
     conf.fpu          = 0;
@@ -464,6 +492,34 @@ static int pc_main(const char *file)
 
     /* Sync hardware RTC → PC CMOS registers (task 7.1) */
     rtc_sync_cmos(pc, g_i2c_bus);
+
+    /* Load floppy.img from flash partition into the NFC PSRAM buffer, then
+     * attach it to emulink drive A: so SeaBIOS can boot from it. */
+    do {
+        size_t floppy_size = 0;
+        void *floppy_buf = nfc_vfloppy_get_buf(&floppy_size);
+        if (!floppy_buf || floppy_size == 0) {
+            ESP_LOGW(TAG, "floppy: NFC PSRAM buffer not available");
+            break;
+        }
+        const esp_partition_t *fpart = esp_partition_find_first(
+            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "floppy.img");
+        if (!fpart) {
+            ESP_LOGW(TAG, "floppy: 'floppy.img' flash partition not found");
+            break;
+        }
+        size_t load_size = fpart->size < floppy_size ? fpart->size : floppy_size;
+        esp_err_t r = esp_partition_read(fpart, 0, floppy_buf, load_size);
+        if (r != ESP_OK) {
+            ESP_LOGW(TAG, "floppy: partition read failed: %s", esp_err_to_name(r));
+            break;
+        }
+        if (emulink_attach_floppy_mem(pc->emulink, 0, floppy_buf, floppy_size) == 0) {
+            ESP_LOGI(TAG, "floppy: Win98SE boot floppy attached on drive A:");
+        } else {
+            ESP_LOGW(TAG, "floppy: emulink_attach_floppy_mem failed (size mismatch?)");
+        }
+    } while (0);
 
     /* Wire the PC audio mixer (SB16 + OPL2 + PC speaker) into the I2S task.
      * esp_mixer_adapter bridges mixer_cb_t (int16 count) to mixer_callback
@@ -562,11 +618,13 @@ void app_main(void)
     imu_init(i2c_bus);
     nfc_init();
 
-    /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */
+    /* Initialise PSRAM and carve out a pool for the PC emulator.
+     * 8 MB total PSRAM; ~1.5 MB consumed by NFC floppy image + system overhead.
+     * 6 MB leaves comfortable headroom while Win95/98 runs fine with 6 MB. */
     esp_psram_init();
 
-    psram_pool = heap_caps_malloc(7 * 1024 * 1024, MALLOC_CAP_SPIRAM);
-    psram_len  = 7 * 1024 * 1024;
+    psram_pool = heap_caps_malloc(6 * 1024 * 1024, MALLOC_CAP_SPIRAM);
+    psram_len  = 6 * 1024 * 1024;
     if (!psram_pool) {
         ESP_LOGE(TAG, "PSRAM alloc failed — check PSRAM is enabled in sdkconfig");
         abort();

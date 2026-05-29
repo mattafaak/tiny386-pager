@@ -101,7 +101,6 @@ static void i2s_task(void *arg)
 
 void audio_init(i2c_master_bus_handle_t i2c_bus)
 {
-    (void)i2c_bus; /* The esp_codec_dev I2C interface uses the port number */
 
     /* ----------------------------------------------------------------
      * 1. Create I2S TX channel
@@ -149,8 +148,9 @@ void audio_init(i2c_master_bus_handle_t i2c_bus)
      *    ES8311 I2C address: 0x30 (ADDR pin low) — defined in es8311_codec.h
      * -------------------------------------------------------------- */
     audio_codec_i2c_cfg_t i2c_cfg = {
-        .port = ES8311_I2C_NUM,               /* I2C_NUM_0 = 0 */
-        .addr = ES8311_CODEC_DEFAULT_ADDR,    /* 0x30 */
+        .port       = ES8311_I2C_NUM,            /* I2C_NUM_0 = 0 */
+        .addr       = ES8311_CODEC_DEFAULT_ADDR, /* 0x30 */
+        .bus_handle = i2c_bus,                   /* new i2c_master driver; avoids old/new driver conflict */
     };
     const audio_codec_ctrl_if_t *i2c_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
     if (!i2c_ctrl_if) {

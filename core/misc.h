@@ -1,3 +1,4 @@
+#include <stddef.h>
 #ifndef MISC_H
 #define MISC_H
 
@@ -22,6 +23,7 @@ typedef struct EMULINK EMULINK;
 EMULINK *emulink_init();
 
 int emulink_attach_floppy(EMULINK *e, int i, const char *filename);
+int emulink_attach_floppy_mem(EMULINK *e, int i, void *data, size_t size);
 uint32_t emulink_status_read(void *s);
 void emulink_cmd_write(void *s, uint32_t val);
 void emulink_data_write(void *s, uint32_t val);

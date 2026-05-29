@@ -186,3 +186,9 @@ int nfc_vfloppy_sector_write(uint32_t sector, const uint8_t *buf)
     memcpy(s_vfloppy_image + sector * VFLOPPY_SECTOR_SIZE, buf, VFLOPPY_SECTOR_SIZE);
     return 0;
 }
+
+void *nfc_vfloppy_get_buf(size_t *out_size)
+{
+    if (out_size) *out_size = s_vfloppy_image ? VFLOPPY_IMAGE_SIZE : 0;
+    return s_vfloppy_image;
+}

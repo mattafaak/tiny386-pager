@@ -464,6 +464,29 @@ int emulink_attach_floppy(EMULINK *e, int i, const char *filename)
 	return 0;
 }
 
+int emulink_attach_floppy_mem(EMULINK *e, int i, void *data, size_t size)
+{
+	if (i < 0 || i >= 2 || !data || !size)
+		return -1;
+	if (e->fdd[i]) {
+		fclose(e->fdd[i]);
+		e->fdd[i] = NULL;
+	}
+	e->fdd[i] = fmemopen(data, size, "r+b");
+	if (!e->fdd[i])
+		return -1;
+	for (int j = 0; fmt[j].sectors; j++) {
+		if ((int)size ==
+		    fmt[j].sectors * fmt[j].tracks * fmt[j].heads * 512) {
+			e->fdfmti[i] = j;
+			return 0;
+		}
+	}
+	fclose(e->fdd[i]);
+	e->fdd[i] = NULL;
+	return -1;
+}
+
 uint32_t emulink_status_read(void *s)
 {
 	EMULINK *e = s;

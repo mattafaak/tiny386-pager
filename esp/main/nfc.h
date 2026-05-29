@@ -19,3 +19,7 @@ int nfc_vfloppy_sector_read(uint32_t sector, uint8_t *buf);
 
 /* Write 512-byte sector to virtual floppy image. */
 int nfc_vfloppy_sector_write(uint32_t sector, const uint8_t *buf);
+
+/* Returns pointer to the full 1.44 MB PSRAM floppy image buffer and its size.
+ * Valid after nfc_init(). Allows callers to load content into the buffer. */
+void *nfc_vfloppy_get_buf(size_t *out_size);
