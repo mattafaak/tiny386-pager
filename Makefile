@@ -28,12 +28,7 @@ test-unit:
 	fi
 
 test-integration:
-	@if [ -f tests/integration/Makefile ]; then \
-		$(MAKE) -C tests/integration; \
-	else \
-		echo "Integration tests: run 'make' from tests/integration/ once set up"; \
-		echo "  (Task 2.5, 8.2 — pending)"; \
-	fi
+	$(MAKE) -C tests/integration
 
 flash:
 	@echo "Flashing T-LoRa Pager via ESP-IDF v5.2.6 at /tmp/esp-idf"
