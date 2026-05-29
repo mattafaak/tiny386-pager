@@ -19,6 +19,7 @@
 #include "keyboard.h"
 #include "keymap.h"
 #include "i2s.h"
+#include "rotary.h"
 
 static const char *TAG = "tiny386";
 
@@ -443,6 +444,7 @@ void app_main(void)
     i2c_master_bus_handle_t i2c_bus;
     i2c_new_master_bus(&i2c_cfg, &i2c_bus);
     kbd_init(i2c_bus, kbd_inject_scancode, kbd_special);
+    rotary_init();
     audio_init(i2c_bus);
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */
