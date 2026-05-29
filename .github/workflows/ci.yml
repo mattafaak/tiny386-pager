@@ -1,6 +1,7 @@
 # CI workflow for tiny386-pager
-# Three required jobs: build-host, test-unit, lint
-# NOTE: To enforce these as required status checks, go to GitHub ->
+# Required jobs: build-host, test-unit, lint
+# Optional: test-integration (runs integration scripts, uploads screenshots)
+# NOTE: To enforce required status checks, go to GitHub ->
 #   Settings -> Branches -> Branch protection rules -> main ->
 #   enable "Require status checks to pass" and add:
 #     build-host, test-unit, lint
@@ -61,3 +62,38 @@ jobs:
         with:
           name: cppcheck-results
           path: "*.txt"
+
+  test-integration:
+    runs-on: ubuntu-22.04
+    needs: [build-host, test-unit]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libsdl1.2-dev libsdl-dev \
+            libslirp-dev \
+            imagemagick
+      - name: Build host binary
+        run: make host
+      - name: Run integration tests
+        run: make test-integration
+        timeout-minutes: 10
+      - name: Upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-screenshots
+          path: |
+            tests/integration/*.png
+            tests/integration/*.log
+          retention-days: 7
+      - name: Upload integration logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-logs
+          path: tests/integration/*.log
+          if-no-files-found: ignore
+          retention-days: 7
