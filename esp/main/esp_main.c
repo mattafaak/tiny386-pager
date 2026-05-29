@@ -15,18 +15,39 @@
 #include "lcd_st7796.h"
 #include "common.h"
 #include "pc.h"
+#include "i8042.h"
 #include "keyboard.h"
+#include "keymap.h"
 #include "i2s.h"
 
 static const char *TAG = "tiny386";
 
 /* ------------------------------------------------------------------
- * Keyboard event stub — replaced by scancode injection in task 3.3
+ * kbd_inject_scancode — TCA8418 callback: (row,col,pressed) → PS/2
+ *
+ * Looks up the XT set-1 scancode in keymap.h.  Extended keys get an
+ * 0xE0 prefix byte before the make/break code, per XT set-1 spec.
+ * Guards against calls before pc_main() has initialised globals.pc.
  * ------------------------------------------------------------------ */
-static void kbd_event_stub(uint8_t row, uint8_t col, bool pressed)
+static void kbd_inject_scancode(uint8_t row, uint8_t col, bool pressed)
 {
-    /* replaced by scancode injection in task 3.3 */
-    (void)row; (void)col; (void)pressed;
+    uint8_t sc  = 0;
+    bool    ext = false;
+
+    if (!keymap_lookup(row, col, &sc, &ext)) {
+        return; /* unmapped key — ignore */
+    }
+
+    PC *pc = (PC *)globals.pc;
+    if (!pc || !pc->kbd) {
+        return; /* PC not yet initialised */
+    }
+
+    if (ext) {
+        /* XT set-1 extended prefix: send 0xE0 as a make-only marker */
+        ps2_put_keycode(pc->kbd, (int)pressed, 0xE0);
+    }
+    ps2_put_keycode(pc->kbd, (int)pressed, (int)sc);
 }
 
 /* ------------------------------------------------------------------ */
@@ -345,7 +366,7 @@ void app_main(void)
     };
     i2c_master_bus_handle_t i2c_bus;
     i2c_new_master_bus(&i2c_cfg, &i2c_bus);
-    kbd_init(i2c_bus, kbd_event_stub);
+    kbd_init(i2c_bus, kbd_inject_scancode);
     audio_init(i2c_bus);
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */
