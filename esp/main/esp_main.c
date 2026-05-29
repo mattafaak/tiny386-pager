@@ -116,6 +116,9 @@ struct Globals globals;
 /* Forward declarations for platform drivers                           */
 /* ------------------------------------------------------------------ */
 void storage_init(void);
+void power_init(i2c_master_bus_handle_t bus);   /* task 5.1 — power.c */
+void lora_init(void);                            /* task 6.1 — lora.c  */
+void rtc_sync_cmos(void *pc, i2c_master_bus_handle_t bus); /* task 7.1 — rtc.c */
 
 /* ------------------------------------------------------------------ */
 /* Platform HAL stubs required by pc.h / core                          */
@@ -361,6 +364,10 @@ static int pc_main(const char *file)
     globals.kbd   = pc->kbd;
     globals.mouse = pc->mouse;
 
+    /* Sync hardware RTC → PC CMOS registers (task 7.1) */
+    /* rtc_sync_cmos(pc, i2c_bus_handle) called here — i2c_bus is in app_main scope;
+     * use a global handle exposed by power.c or pass directly after 7.1 lands */
+
     /* Wire the PC audio mixer (SB16 + OPL2 + PC speaker) into the I2S task.
      * esp_mixer_adapter bridges mixer_cb_t (int16 count) to mixer_callback
      * (byte count).  Must be set before EVENT_PC_READY so the i2s_task
@@ -446,6 +453,8 @@ void app_main(void)
     kbd_init(i2c_bus, kbd_inject_scancode, kbd_special);
     rotary_init();
     audio_init(i2c_bus);
+    power_init(i2c_bus);
+    lora_init();
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */
     esp_psram_init();

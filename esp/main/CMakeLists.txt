@@ -11,8 +11,9 @@ set(PLATFORM_SRCS
     i2s.c         # added by task 4.1
     keyboard.c  # added by task 3.1
     rotary.c    # added by task 3.4
-    # power.c     # added by task 5.1
-    # lora.c      # added by task 6.1
+    power.c     # added by task 5.1 (stub → real implementation)
+    lora.c      # added by task 6.1 (stub → real implementation)
+    rtc.c       # added by task 7.1 (stub → real implementation)
     # osd.c       # added by task 5.2
 )
 
