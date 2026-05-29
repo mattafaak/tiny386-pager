@@ -1,0 +1,33 @@
+; tiny386-pager configuration for LilyGO T-LoRa Pager
+; Copy this file to the SD card root as "tiny386.ini"
+; and place bios.bin, vgabios.bin, win95.img on the SD card.
+
+[esp]
+; WiFi credentials (optional, for remote keyboard forwarding)
+ssid =
+pass =
+
+[pc]
+bios = /sdcard/bios.bin
+vga_bios = /sdcard/vgabios.bin
+; PC RAM: keep at 7168K (7MB) to fit in 8MB PSRAM alongside VGA VRAM
+mem_size = 7168K
+vga_mem_size = 256K
+; Hard disk image (Windows 95 pre-installed)
+hda = /sdcard/win95.img
+; CD-ROM (Windows 95 OSR2 ISO for installation or running)
+cda = /sdcard/win95.iso
+; Floppy (Windows 98 SE boot disk)
+fda = /sdcard/win98boot.img
+; fill_cmos = 1 is required for Windows 9x (fixes RTC/CMOS for Win95/98)
+fill_cmos = 1
+
+[display]
+; DO NOT CHANGE — must match LCD_WIDTH x LCD_HEIGHT in board_lora_pager.h
+width = 480
+height = 222
+
+[cpu]
+; gen: 3=386, 4=486, 5=Pentium — Windows 95 runs well on gen=4
+gen = 4
+fpu = 0
