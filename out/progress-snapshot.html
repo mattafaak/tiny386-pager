@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Progress Tracker: tiny386</title>
+<style>
+  /* Claude Harness Brand palette */
+  :root {
+    --harness-bg:     #FAFAFA;
+    --harness-fg:     #0F0F0F;
+    --harness-muted:  #6B6B6B;
+    --harness-line:   #E5E5E5;
+    --harness-orange: #F58A4A;
+    --harness-green:  #4A9B5C;
+    --harness-amber:  #C99A2E;
+    --alert-info-bg:  #EAF2FB;
+    --alert-info-fg:  #2B5F9E;
+    --alert-warn-bg:  #FBF4E3;
+    --alert-warn-fg:  #8A6510;
+    --alert-crit-bg:  #FBE9E7;
+    --alert-crit-fg:  #B23B22;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--harness-bg);
+    color: var(--harness-fg);
+    font-family: "Inter", "Noto Sans JP", system-ui, sans-serif;
+    font-weight: 400;
+    line-height: 1.7;
+  }
+  main {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 48px 32px;
+  }
+  h1 {
+    font-size: 1.6em;
+    font-weight: 500;
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+  .meta {
+    color: var(--harness-muted);
+    font-size: 0.9em;
+    margin-bottom: 32px;
+  }
+  .pct-block {
+    background: #fff;
+    border: 1px solid var(--harness-line);
+    border-radius: 6px;
+    padding: 24px 28px;
+    margin-bottom: 32px;
+  }
+  .pct-num {
+    font-size: 3.2em;
+    font-weight: 300;
+    color: var(--harness-orange);
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  .pct-label {
+    color: var(--harness-muted);
+    font-size: 0.95em;
+    margin-top: 4px;
+  }
+  .progress-bar {
+    height: 6px;
+    background: var(--harness-line);
+    border-radius: 3px;
+    margin-top: 16px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--harness-orange);
+    width: 0%;
+    transition: width 0.3s;
+  }
+  .counts {
+    display: flex;
+    gap: 32px;
+    margin-top: 16px;
+    font-size: 0.95em;
+  }
+  .counts span {
+    color: var(--harness-muted);
+  }
+  .counts strong {
+    font-weight: 500;
+    color: var(--harness-fg);
+    margin-right: 4px;
+  }
+  .current {
+    margin-bottom: 32px;
+    padding: 16px 20px;
+    background: #fff;
+    border-left: 3px solid var(--harness-orange);
+    border-radius: 0 4px 4px 0;
+  }
+  .current-label {
+    font-size: 0.85em;
+    color: var(--harness-muted);
+    margin-bottom: 4px;
+  }
+  .current-task {
+    font-weight: 500;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 32px;
+  }
+  .stat-card {
+    background: #fff;
+    border: 1px solid var(--harness-line);
+    border-radius: 4px;
+    padding: 16px 20px;
+  }
+  .stat-label {
+    font-size: 0.8em;
+    color: var(--harness-muted);
+    margin-bottom: 4px;
+  }
+  .stat-value {
+    font-size: 1.25em;
+    font-weight: 500;
+  }
+  section {
+    margin-bottom: 32px;
+  }
+  h2 {
+    font-size: 1.0em;
+    font-weight: 500;
+    color: var(--harness-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin: 0 0 12px;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--harness-line);
+    display: flex;
+    gap: 12px;
+    align-items: baseline;
+  }
+  li:last-child { border-bottom: none; }
+  .task-num {
+    font-family: ui-monospace, "SF Mono", monospace;
+    font-size: 0.85em;
+    color: var(--harness-muted);
+    min-width: 70px;
+  }
+  .task-title { flex: 1; }
+  .task-commit {
+    font-family: ui-monospace, "SF Mono", monospace;
+    font-size: 0.8em;
+    color: var(--harness-green);
+  }
+  .alert {
+    border-left: 3px solid;
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    border-radius: 0 4px 4px 0;
+    font-size: 0.9em;
+  }
+  .alert-info     { background: var(--alert-info-bg); border-color: var(--alert-info-fg); color: var(--alert-info-fg); }
+  .alert-warn     { background: var(--alert-warn-bg); border-color: var(--alert-warn-fg); color: var(--alert-warn-fg); }
+  .alert-critical { background: var(--alert-crit-bg); border-color: var(--alert-crit-fg); color: var(--alert-crit-fg); }
+  .alert-kind {
+    font-weight: 500;
+    margin-right: 8px;
+    text-transform: uppercase;
+    font-size: 0.75em;
+    letter-spacing: 0.05em;
+  }
+  .alert-action {
+    margin-top: 4px;
+    color: var(--harness-muted);
+    font-size: 0.85em;
+  }
+  footer {
+    margin-top: 48px;
+    padding-top: 16px;
+    border-top: 1px solid var(--harness-line);
+    color: var(--harness-muted);
+    font-size: 0.8em;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>tiny386</h1>
+  <div class="meta">Generated at 2026-05-29T13:00:16Z</div>
+
+  <div class="pct-block">
+    <div class="pct-num">0%</div>
+    <div class="pct-label">タスク完了率</div>
+    <div class="progress-bar">
+      <div class="progress-fill"></div>
+    </div>
+    <div class="counts">
+      <span><strong>0</strong>件 完了</span>
+      <span><strong>0</strong>件 進行中</span>
+      <span><strong>48</strong>件 未着手</span>
+    </div>
+  </div>
+
+  <div class="current">
+    <div class="current-label">現在のタスク</div>
+    <div class="current-task"></div>
+  </div>
+
+  <section>
+  </section>
+
+  <div class="stats">
+    <div class="stat-card">
+      <div class="stat-label">経過 / 推定 (分)</div>
+      <div class="stat-value">0 / 0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">コスト (USD)</div>
+      <div class="stat-value">$0.0 / $0.0</div>
+    </div>
+  </div>
+
+  <section>
+    <h2>進行中のタスク</h2>
+    <ul>
+    </ul>
+  </section>
+
+  <section>
+    <h2>直近完了したタスク</h2>
+    <ul>
+    </ul>
+  </section>
+
+  <section>
+    <h2>未着手のタスク (top 5)</h2>
+    <ul>
+      <li>
+        <span class="task-num">0.1</span>
+        <span class="task-title">**Directory structure**: create `esp/`, `core/`, `tests/unit/`, `tests/integr...</span>
+      </li>
+      <li>
+        <span class="task-num">0.2</span>
+        <span class="task-title">**Vendor tiny386 core**: git-subtree-add (or shallow copy) of tiny386 source ...</span>
+      </li>
+      <li>
+        <span class="task-num">0.3</span>
+        <span class="task-title">**Host build (Linux/SDL)**: `esp/host/` with `Makefile` that compiles `core/`...</span>
+      </li>
+      <li>
+        <span class="task-num">0.4</span>
+        <span class="task-title">**Unit test harness**: `tests/unit/` with a C99 test runner (no external fram...</span>
+      </li>
+      <li>
+        <span class="task-num">0.5</span>
+        <span class="task-title">**GitHub Actions CI**: `.github/workflows/ci.yml`; jobs: `build-host` (Ubuntu...</span>
+      </li>
+      <li>
+        <span class="task-num">0.6</span>
+        <span class="task-title">**Disk image toolchain**: `tools/make_disk.sh` that takes a raw sector image ...</span>
+      </li>
+      <li>
+        <span class="task-num">1.1</span>
+        <span class="task-title">**Board header** `esp/main/board_lora_pager.h`: define all pin constants (SD_...</span>
+      </li>
+      <li>
+        <span class="task-num">1.2</span>
+        <span class="task-title">**sdkconfig**: `esp/sdkconfig.lora_pager` derived from `sdkconfig.jc3248w535`...</span>
+      </li>
+      <li>
+        <span class="task-num">1.3</span>
+        <span class="task-title">**Partition table** `esp/partitions_lora_pager.csv`: `nvs 24K`, `phy_init 4K`...</span>
+      </li>
+      <li>
+        <span class="task-num">1.4</span>
+        <span class="task-title">**CMakeLists.txt** for `esp/` project: include `core/` sources, set component...</span>
+      </li>
+      <li>
+        <span class="task-num">1.5</span>
+        <span class="task-title">**Storage driver** `esp/main/storage.c`: adapt from tiny386 `storage.c`; use ...</span>
+      </li>
+      <li>
+        <span class="task-num">2.1</span>
+        <span class="task-title">**ST7796U LCD driver** `esp/main/lcd_st7796.c`: init sequence (using `esp_lcd...</span>
+      </li>
+      <li>
+        <span class="task-num">2.2</span>
+        <span class="task-title">**Frame buffer allocation**: in `console_init()`, allocate 480×222×2 = 213,12...</span>
+      </li>
+      <li>
+        <span class="task-num">2.3</span>
+        <span class="task-title">**redraw callback + vga_task**: adapt `redraw()` to chunked stripe DMA: divid...</span>
+      </li>
+      <li>
+        <span class="task-num">2.4</span>
+        <span class="task-title">**VBE 480×222 mode config**: `tiny386.ini` uses `width=480`, `height=222`; ve...</span>
+      </li>
+      <li>
+        <span class="task-num">2.5</span>
+        <span class="task-title">**Display integration test (host)**: add `tests/integration/test_display.sh` ...</span>
+      </li>
+      <li>
+        <span class="task-num">3.1</span>
+        <span class="task-title">**TCA8418 task** `esp/main/keyboard.c`: init TCA8418 via I2C (ESP-IDF `i2c_ma...</span>
+      </li>
+      <li>
+        <span class="task-num">3.2</span>
+        <span class="task-title">**Scancode mapping table**: `esp/main/keymap.h` — full table mapping TCA8418 ...</span>
+      </li>
+      <li>
+        <span class="task-num">3.3</span>
+        <span class="task-title">**PS/2 scancode injection**: call `i8042_kbd_event(pc->kbd, scancode, pressed...</span>
+      </li>
+      <li>
+        <span class="task-num">3.4</span>
+        <span class="task-title">**Rotary encoder input**: rotary rotation → mouse wheel events via i8042 mous...</span>
+      </li>
+      <li>
+        <span class="task-num">3.5</span>
+        <span class="task-title">**Special combo injection**: GPIO0 boot button → inject Ctrl+Alt+Del make/bre...</span>
+      </li>
+      <li>
+        <span class="task-num">3.6</span>
+        <span class="task-title">**Keyboard unit tests**: `tests/unit/test_keyboard.c` — call scancode mapping...</span>
+      </li>
+      <li>
+        <span class="task-num">4.1</span>
+        <span class="task-title">**ES8311 init** in `esp/main/i2s.c`: adapt from tiny386 `i2s.c` using `USE_ES...</span>
+      </li>
+      <li>
+        <span class="task-num">4.2</span>
+        <span class="task-title">**Mixer wiring**: verify `mixer_callback(globals.pc, buf, len)` is called fro...</span>
+      </li>
+      <li>
+        <span class="task-num">4.3</span>
+        <span class="task-title">**Volume OSD**: when OSD_MODE=VOLUME, rotary rotation adjusts `vol_divider` i...</span>
+      </li>
+      <li>
+        <span class="task-num">4.4</span>
+        <span class="task-title">**Audio integration test (host)**: `tests/integration/test_audio.py` — run `t...</span>
+      </li>
+      <li>
+        <span class="task-num">5.1</span>
+        <span class="task-title">**BQ25896 + BQ27220 init**: `esp/main/power.c`; init I2C (shared bus); read B...</span>
+      </li>
+      <li>
+        <span class="task-num">5.2</span>
+        <span class="task-title">**OSD status bar**: `esp/main/osd.c`; reserve bottom 12 rows (480×12×2=11,520...</span>
+      </li>
+      <li>
+        <span class="task-num">5.3</span>
+        <span class="task-title">**Low-battery actions**: at 10% → OSD warning flash (3 blinks); at 5% → injec...</span>
+      </li>
+      <li>
+        <span class="task-num">5.4</span>
+        <span class="task-title">**State checkpoint** (`Fn+S`): serialize PC RAM to SD as `state.bin` (7MB raw...</span>
+      </li>
+      <li>
+        <span class="task-num">5.5</span>
+        <span class="task-title">**Sleep/wake**: long-press rotary center (>2s) → flush audio, checkpoint stat...</span>
+      </li>
+      <li>
+        <span class="task-num">6.1</span>
+        <span class="task-title">**SX1262 init** via RadioLib: `esp/main/lora.c`; init SX1262 at 915.0 MHz (US...</span>
+      </li>
+      <li>
+        <span class="task-num">6.2</span>
+        <span class="task-title">**Remote keyboard protocol**: define packet struct `{magic[2], seq, scancode,...</span>
+      </li>
+      <li>
+        <span class="task-num">6.3</span>
+        <span class="task-title">**Pairing + signal display in OSD**: pair with first beacon source seen; stor...</span>
+      </li>
+      <li>
+        <span class="task-num">7.1</span>
+        <span class="task-title">**RTC sync**: on boot, read PCF85063A time via I2C; write to CMOS registers `...</span>
+      </li>
+      <li>
+        <span class="task-num">7.2</span>
+        <span class="task-title">**GNSS time sync**: `GPS.cpp` (from LilyGoLib); on valid NMEA `$GPRMC` fix, u...</span>
+      </li>
+      <li>
+        <span class="task-num">7.3</span>
+        <span class="task-title">**Haptic feedback**: init DRV2605 (LRA mode, library effect 1=click); call `d...</span>
+      </li>
+      <li>
+        <span class="task-num">7.4</span>
+        <span class="task-title">**IMU wake-on-motion**: configure BHI260AP for significant-motion interrupt; ...</span>
+      </li>
+      <li>
+        <span class="task-num">7.5</span>
+        <span class="task-title">**NFC virtual floppy**: configure ST25R3916 in card emulation mode exposing a...</span>
+      </li>
+      <li>
+        <span class="task-num">7.6</span>
+        <span class="task-title">**Backlight auto-dim**: `pwr_task` uses BHI260AP ambient light sensor (if ava...</span>
+      </li>
+      <li>
+        <span class="task-num">8.1</span>
+        <span class="task-title">**Extended CPU unit tests**: expand `tests/unit/test_cpu.c` to cover all ALU ...</span>
+      </li>
+      <li>
+        <span class="task-num">8.2</span>
+        <span class="task-title">**Host integration: Win95 boot smoke test**: `tests/integration/test_win95_bo...</span>
+      </li>
+      <li>
+        <span class="task-num">8.3</span>
+        <span class="task-title">**Host integration: Win98 floppy boot**: similar to 8.2 but uses `win98boot.i...</span>
+      </li>
+      <li>
+        <span class="task-num">8.4</span>
+        <span class="task-title">**Keyboard E2E host test**: `tests/integration/test_keyboard_e2e.sh`; boots t...</span>
+      </li>
+      <li>
+        <span class="task-num">8.5</span>
+        <span class="task-title">**Audio unit test (host)**: `tests/unit/test_audio.c`; call `mixer_callback()...</span>
+      </li>
+      <li>
+        <span class="task-num">8.6</span>
+        <span class="task-title">**Power management unit test**: `tests/unit/test_power.c`; mock BQ27220 I2C r...</span>
+      </li>
+      <li>
+        <span class="task-num">8.7</span>
+        <span class="task-title">**CI matrix expansion**: add `test-integration` job to `.github/workflows/ci....</span>
+      </li>
+      <li>
+        <span class="task-num">8.8</span>
+        <span class="task-title">**Hardware-in-loop fixture doc**: `docs/hil-setup.md`; documents wiring of UA...</span>
+      </li>
+    </ul>
+  </section>
+
+  <section class="audit-trail" style="margin-top:32px;padding:16px 20px;background:#F5F4F1;border:1px solid #E5E5E5;border-radius:4px;font-size:0.85em;color:#52524C;">
+    <h2 style="margin:0 0 8px;font-size:0.9em;font-weight:500;text-transform:uppercase;letter-spacing:0.05em;color:#52524C;">🔍 この artifact の根拠</h2>
+    <ul style="list-style:none;margin:0;padding:0;line-height:1.8;">
+      <li><strong>検索範囲</strong>: </li>
+      <li><strong>参照 ID</strong>: </li>
+      <li><strong>redact 件数</strong>: </li>
+      <li><strong>audit log</strong>: </li>
+    </ul>
+  </section>
+
+  <footer>
+    Progress Tracker — Phase 65.4 Cognitive-Load Surface (3rd of 3) — schema: progress-snapshot.v1
+  </footer>
+</main>
+</body>
+</html>

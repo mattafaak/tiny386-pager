@@ -24,6 +24,23 @@ make test-integration  # run integration tests (requires SDL + disk images)
 make flash       # idf.py flash for T-LoRa Pager (requires device connected)
 ```
 
+## ESP-IDF Toolchain
+
+ESP-IDF v5.2.6 is at `/tmp/esp-idf`. The shell is fish but ESP-IDF requires bash sourcing.
+Always invoke idf.py as:
+
+```bash
+bash -c 'source /tmp/esp-idf/export.sh > /dev/null 2>&1 && idf.py <command>'
+```
+
+Or for the esp/ project directory:
+
+```bash
+bash -c 'source /tmp/esp-idf/export.sh > /dev/null 2>&1 && cd esp && idf.py build'
+```
+
+Tools are in `~/.espressif/`. Python env: `~/.espressif/python_env/idf5.2_py3.14_env/`.
+
 ## Key Constraints
 
 - Language: C99 for all emulator code; C++17 only for LilyGoLib Arduino-style wrappers (isolated to `esp/main/lora.cpp`, `esp/main/power.cpp` etc.)
