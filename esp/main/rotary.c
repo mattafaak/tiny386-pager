@@ -25,6 +25,7 @@
 static const char *TAG = "rotary";
 
 volatile bool osd_menu_requested = false;
+extern volatile bool g_sleep_requested;  /* defined in esp_main.c */
 
 /* Timestamp of center button press (µs), 0 when not pressed */
 static volatile int64_t center_press_us = 0;
@@ -78,7 +79,10 @@ static void IRAM_ATTR rotary_c_isr(void *arg)
         PC *pc = (PC *)globals.pc;
         if (!pc || !pc->kbd) return;
 
-        if (held_ms >= 500) {
+        if (held_ms >= 2000) {
+            /* Very long press: request deep sleep + checkpoint */
+            g_sleep_requested = true;
+        } else if (held_ms >= 500) {
             osd_menu_requested = true;
         } else {
             /* Short press: inject Enter make then break */

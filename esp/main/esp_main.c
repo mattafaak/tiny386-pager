@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <inttypes.h>
+#include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
@@ -21,8 +23,14 @@
 #include "i2s.h"
 #include "rotary.h"
 #include "osd.h"
+#include "gnss.h"
+#include "imu.h"
+#include "nfc.h"
 
 static const char *TAG = "tiny386";
+
+static void checkpoint_save(void);  /* defined after globals init */
+static void sleep_enter(void);      /* defined after checkpoint_save */
 
 /* ------------------------------------------------------------------
  * kbd_inject_scancode — TCA8418 callback: (row,col,pressed) → PS/2
@@ -80,6 +88,10 @@ static void kbd_special(kbd_action_t action)
         ESP_LOGI(TAG, "kbd_special: fullscreen OSD requested (stub)");
         break;
 
+    case KBD_ACTION_CHECKPOINT:
+        checkpoint_save();
+        break;
+
     default:
         ESP_LOGW(TAG, "kbd_special: unknown action %d", (int)action);
         break;
@@ -127,6 +139,81 @@ void rtc_sync_cmos(void *pc, i2c_master_bus_handle_t bus); /* task 7.1 — rtc.c
 void haptic_init(i2c_master_bus_handle_t bus);              /* task 7.3 — haptic.c */
 void haptic_click(void);                                    /* task 7.3 — haptic.c */
 void osd_init(void);                                        /* task 5.2 — osd.c */
+
+/* Shared sleep request flag: set by rotary long-press ISR, drained in vga_task */
+volatile bool g_sleep_requested = false;
+
+/* ------------------------------------------------------------------ */
+/* CRC-32 (Ethernet/ISO polynomial 0x04C11DB7, reflected)             */
+/* ------------------------------------------------------------------ */
+static uint32_t crc32_update(uint32_t crc, const uint8_t *buf, size_t len)
+{
+    crc = ~crc;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= buf[i];
+        for (int b = 0; b < 8; b++) {
+            crc = (crc & 1) ? (crc >> 1) ^ 0xEDB88320u : (crc >> 1);
+        }
+    }
+    return ~crc;
+}
+
+/* ------------------------------------------------------------------ */
+/* checkpoint_save — serialize PC RAM + metadata to /sdcard            */
+/* ------------------------------------------------------------------ */
+static void checkpoint_save(void)
+{
+    PC *pc = (PC *)globals.pc;
+    if (!pc || !pc->phys_mem || pc->phys_mem_size <= 0) {
+        ESP_LOGW("chkpt", "PC not ready — cannot save checkpoint");
+        return;
+    }
+
+    ESP_LOGI("chkpt", "Saving state... (%ld MB)", pc->phys_mem_size / (1024 * 1024));
+
+    /* Write raw RAM */
+    FILE *f = fopen("/sdcard/state.bin", "wb");
+    if (!f) {
+        ESP_LOGE("chkpt", "Cannot open /sdcard/state.bin for write");
+        return;
+    }
+    size_t written = fwrite(pc->phys_mem, 1, (size_t)pc->phys_mem_size, f);
+    fclose(f);
+    if (written != (size_t)pc->phys_mem_size) {
+        ESP_LOGE("chkpt", "Short write: %zu/%ld bytes", written, pc->phys_mem_size);
+        return;
+    }
+
+    /* Compute and verify CRC32 */
+    uint32_t crc = crc32_update(0, (const uint8_t *)pc->phys_mem,
+                                 (size_t)pc->phys_mem_size);
+
+    /* Write minimal JSON metadata */
+    FILE *jf = fopen("/sdcard/state_cpu.json", "w");
+    if (jf) {
+        fprintf(jf, "{\"version\":1,\"mem_size\":%ld,\"crc32\":\"%08" PRIx32 "\"}\n",
+                pc->phys_mem_size, crc);
+        fclose(jf);
+    }
+
+    ESP_LOGI("chkpt", "Checkpoint saved: %zu bytes, CRC32=0x%08" PRIx32, written, crc);
+}
+
+/* ------------------------------------------------------------------ */
+/* sleep_enter — checkpoint + configure ext1 wakeup + deep sleep      */
+/* ------------------------------------------------------------------ */
+static void sleep_enter(void)
+{
+    ESP_LOGI("sleep", "Entering deep sleep — saving checkpoint first");
+    checkpoint_save();
+
+    /* Wake on rotary center button (ROTARY_C, active-low → wake on low level) */
+    esp_sleep_enable_ext1_wakeup(1ULL << ROTARY_C, ESP_EXT1_WAKEUP_ANY_LOW);
+
+    ESP_LOGI("sleep", "Deep sleep now — press rotary button to wake");
+    vTaskDelay(pdMS_TO_TICKS(100)); /* flush UART */
+    esp_deep_sleep_start();
+}
 
 /* File-scope I2C bus handle so pc_main() can call rtc_sync_cmos() */
 static i2c_master_bus_handle_t g_i2c_bus;
@@ -432,6 +519,10 @@ void vga_task(void *arg)
 
     Console *s = (Console *)globals.pc_console;
     for (;;) {
+        if (g_sleep_requested) {
+            g_sleep_requested = false;
+            sleep_enter(); /* does not return */
+        }
         vga_step(((PC *)s->pc)->vga);
         vTaskDelay(1); /* yield to other Core 0 tasks */
     }
@@ -467,6 +558,9 @@ void app_main(void)
     haptic_init(i2c_bus);
     osd_init();
     lora_init();
+    gnss_init(i2c_bus);
+    imu_init(i2c_bus);
+    nfc_init();
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */
     esp_psram_init();

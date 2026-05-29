@@ -8,6 +8,7 @@ typedef enum {
     KBD_ACTION_CTRLALTDEL     = 1,  /* Fn+(W or .) — request Ctrl+Alt+Del */
     KBD_ACTION_OSD_VOLUME     = 2,  /* Fn+, — toggle volume OSD */
     KBD_ACTION_OSD_FULLSCREEN = 3,  /* Fn+Space — toggle fullscreen OSD */
+    KBD_ACTION_CHECKPOINT     = 4,  /* Fn+S — save state to SD */
 } kbd_action_t;
 
 bool kbd_init(i2c_master_bus_handle_t bus,

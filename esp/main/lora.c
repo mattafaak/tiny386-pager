@@ -44,6 +44,13 @@ static const char *TAG = "lora";
 #define IRQ_TX_DONE             (1 << 0)
 #define IRQ_RX_DONE             (1 << 1)
 
+/* SX1262 GetPacketStatus opcode */
+#define SX_GET_PACKET_STATUS    0x14
+
+/* Pairing state (task 6.3) */
+static volatile bool s_paired   = false;
+static volatile int  s_rssi_dbm = 0;     /* RSSI of last received packet in dBm */
+
 /* 915 MHz RF frequency word: round(915e6 / 32e6 * 2^25) = 0x39300000 */
 #define RF_FREQ_WORD            0x39300000UL
 
@@ -232,6 +239,21 @@ static void sx_clr_irq_status(uint16_t mask)
 }
 
 /**
+ * sx_get_rssi_pkt — read RSSI of last received packet (dBm).
+ * SX1262 GetPacketStatus returns: NOP, status, RssiPkt, SnrPkt, SignalRssiPkt
+ * RSSI in dBm = -(RssiPkt / 2)
+ */
+static int sx_get_rssi_pkt(void)
+{
+    sx_wait_busy();
+    uint8_t tx[5] = { SX_GET_PACKET_STATUS, 0, 0, 0, 0 };
+    uint8_t rx[5] = { 0 };
+    sx_cmd(tx, rx, 5);
+    /* rx[2] = RssiPkt (unsigned, RSSI = -RssiPkt/2 dBm) */
+    return -(int)rx[2] / 2;
+}
+
+/**
  * sx_get_rx_buffer_status — retrieve payload length and buffer offset.
  * @out_len:    filled with payload byte count
  * @out_offset: filled with start address in the 256-byte SX1262 FIFO
@@ -346,9 +368,13 @@ static void lora_task(void *arg)
                 sx_get_rx_buffer_status(&pkt_len, &buf_offset);
                 if (pkt_len > 0) {
                     sx_read_buffer(buf_offset, pkt_buf, pkt_len);
-                    ESP_LOGI(TAG, "RxDone: %u bytes received", pkt_len);
 
-                    /* Remote keyboard packet protocol (task 6.2) */
+                    /* Update RSSI for OSD signal bars (task 6.3) */
+                    s_rssi_dbm = sx_get_rssi_pkt();
+
+                    ESP_LOGD(TAG, "RxDone: %u bytes, RSSI=%d dBm", pkt_len, s_rssi_dbm);
+
+                    /* Remote keyboard packet protocol (task 6.2 + 6.3) */
                     if (pkt_len == PKT_SIZE &&
                         pkt_buf[0] == PKT_MAGIC0 &&
                         pkt_buf[1] == PKT_MAGIC1 &&
@@ -356,10 +382,17 @@ static void lora_task(void *arg)
                         uint8_t seq      = pkt_buf[2];
                         uint8_t scancode = pkt_buf[3];
                         uint8_t state    = pkt_buf[4]; /* 1=make, 0=break */
-                        if (seq != s_last_seq) {
+
+                        /* Pairing beacon: seq=0, scancode=0, state=0 (task 6.3) */
+                        if (!s_paired && seq == 0 && scancode == 0 && state == 0) {
+                            s_paired = true;
+                            ESP_LOGI(TAG, "LoRa peer paired, RSSI=%d dBm", s_rssi_dbm);
+                        }
+
+                        if (s_paired && seq != s_last_seq) {
                             s_last_seq = seq;
                             PC *pc = (PC *)globals.pc;
-                            if (pc && pc->kbd) {
+                            if (pc && pc->kbd && scancode != 0) {
                                 ps2_put_keycode(pc->kbd, (int)state, (int)scancode);
                                 ESP_LOGD(TAG, "remote kbd: sc=0x%02X state=%u",
                                          scancode, state);
@@ -386,6 +419,10 @@ static void lora_task(void *arg)
 /* ------------------------------------------------------------------ */
 /* lora_init                                                            */
 /* ------------------------------------------------------------------ */
+
+/* Task 6.3: pairing state getters for OSD */
+bool lora_is_paired(void)  { return s_paired; }
+int  lora_rssi_dbm(void)   { return s_rssi_dbm; }
 
 void lora_send_beacon(void)
 {

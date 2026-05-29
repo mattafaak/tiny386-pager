@@ -10,6 +10,7 @@
 #include "osd.h"
 #include "common.h"
 #include "power.h"
+#include "lora.h"
 #include "lcd_st7796.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -144,7 +145,30 @@ void osd_update(void)
         draw_char(fb, 52, OSD_Y + 2, '+', COL_YELLOW, COL_BG);
     }
 
-    ESP_LOGD(TAG, "osd_update: bat=%d%% chg=%d", pct, (int)chg);
+    /* LoRa signal bars (task 6.3) — right edge of status bar
+     * 4 bars (each 3 px wide, 2 px gap) showing signal strength:
+     *   bar1 (lowest)  — lit if RSSI ≥ -110 dBm  or  paired
+     *   bar2           — lit if RSSI ≥ -100 dBm
+     *   bar3           — lit if RSSI ≥ -90 dBm
+     *   bar4 (highest) — lit if RSSI ≥ -70 dBm
+     */
+    if (lora_is_paired()) {
+        int rssi = lora_rssi_dbm();
+        int bars = (rssi >= -70) ? 4 :
+                   (rssi >= -90) ? 3 :
+                   (rssi >= -100) ? 2 : 1;
+        const int bar_base_x = LCD_W - 22; /* right-aligned */
+        for (int b = 0; b < 4; b++) {
+            int bx = bar_base_x + b * 5;
+            int bh = 3 + b * 2;             /* bars grow taller left→right */
+            int by = OSD_Y + OSD_H - bh - 1;
+            uint16_t col = (b < bars) ? COL_GREEN : COL_BG;
+            fill_rect(fb, bx, by, 3, bh, col);
+        }
+    }
+
+    ESP_LOGD(TAG, "osd_update: bat=%d%% chg=%d lora_paired=%d rssi=%d",
+             pct, (int)chg, (int)lora_is_paired(), lora_rssi_dbm());
 }
 
 void osd_show_volume(int pct)

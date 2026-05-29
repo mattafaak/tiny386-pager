@@ -171,6 +171,13 @@ void kbd_task(void *arg)
                     }
                     continue;
                 }
+                if (row == 1 && col == 1) {
+                    /* Fn+S → state checkpoint */
+                    if (kbd_special_cb) {
+                        kbd_special_cb(KBD_ACTION_CHECKPOINT);
+                    }
+                    continue;
+                }
                 /* Any other Fn+key falls through to the normal callback */
             }
 

@@ -16,6 +16,9 @@ set(PLATFORM_SRCS
     rtc.c       # added by task 7.1 (stub → real implementation)
     haptic.c    # added by task 7.3 (stub → real implementation)
     osd.c       # added by tasks 4.3, 5.2 (stub → real implementation)
+    gnss.c      # added by task 7.2 (GNSS NMEA → PCF85063A → CMOS)
+    imu.c       # added by task 7.4 (BHI260AP significant-motion)
+    nfc.c       # added by task 7.5 (ST25R3916 virtual floppy)
 )
 
 idf_component_register(
