@@ -8,7 +8,7 @@ set(PLATFORM_SRCS
     esp_main.c
     storage.c
     lcd_st7796.c # added by task 2.1
-    # i2s.c       # added by task 4.1
+    i2s.c         # added by task 4.1
     keyboard.c  # added by task 3.1
     # power.c     # added by task 5.1
     # lora.c      # added by task 6.1
@@ -33,6 +33,7 @@ idf_component_register(
         esp_netif
         esp_timer
         esp_lcd
+        espressif__esp_codec_dev
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE

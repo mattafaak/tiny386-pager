@@ -16,6 +16,7 @@
 #include "common.h"
 #include "pc.h"
 #include "keyboard.h"
+#include "i2s.h"
 
 static const char *TAG = "tiny386";
 
@@ -345,6 +346,7 @@ void app_main(void)
     i2c_master_bus_handle_t i2c_bus;
     i2c_new_master_bus(&i2c_cfg, &i2c_bus);
     kbd_init(i2c_bus, kbd_event_stub);
+    audio_init(i2c_bus);
 
     /* Initialise PSRAM and carve out a 7 MB pool for the PC emulator */
     esp_psram_init();
