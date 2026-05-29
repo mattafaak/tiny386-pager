@@ -13,7 +13,9 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "board_lora_pager.h"
+#include "common.h"
 #include "keyboard.h"
 
 static const char *TAG = "kbd";
@@ -121,6 +123,7 @@ void kbd_task(void *arg)
             }
 
             bool pressed = (event & 0x80) != 0;
+            if (pressed) g_last_input_us = esp_timer_get_time();
             uint8_t keycode = event & 0x7F;
 
             if (keycode == 0) {

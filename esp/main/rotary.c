@@ -38,11 +38,22 @@ static void IRAM_ATTR rotary_a_isr(void *arg)
     int a = gpio_get_level(ROTARY_A);
     int b = gpio_get_level(ROTARY_B);
 
-    PC *pc = (PC *)globals.pc;
-    if (!pc || !pc->mouse) return;
-
     /* Standard grey-code: CW when A and B match on rising, differ on falling */
     int dz = (a == b) ? -1 : 1;
+
+    g_last_input_us = esp_timer_get_time();
+
+    if (g_osd_volume_mode) {
+        /* Adjust volume: ±5% per detent, clamped to [0, 100] */
+        int v = g_volume_pct + dz * 5;
+        if (v < 0)   v = 0;
+        if (v > 100) v = 100;
+        g_volume_pct = v;
+        return;
+    }
+
+    PC *pc = (PC *)globals.pc;
+    if (!pc || !pc->mouse) return;
     ps2_mouse_event(pc->mouse, 0, 0, dz, 0);
 }
 
@@ -56,6 +67,7 @@ static void IRAM_ATTR rotary_c_isr(void *arg)
 
     if (level == 0) {
         /* Falling edge = button pressed */
+        g_last_input_us = esp_timer_get_time();
         center_press_us = esp_timer_get_time();
     } else {
         /* Rising edge = button released */

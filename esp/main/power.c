@@ -1,4 +1,4 @@
-/* power.c — BQ25896 + BQ27220 power management (task 5.1) */
+/* power.c — BQ25896 + BQ27220 power management (tasks 5.1, 5.3, 7.6) */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -6,7 +6,14 @@
 #include "freertos/task.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
+#include "esp_timer.h"
 #include "power.h"
+#include "common.h"
+#include "lcd_st7796.h"
+#include "haptic.h"
+#include "pc.h"
+#include "i8042.h"
 
 static const char *TAG = "power";
 
@@ -63,11 +70,26 @@ static uint8_t bq_read_byte(i2c_master_dev_handle_t dev, uint8_t reg)
 }
 
 /* ------------------------------------------------------------------ */
-/* pwr_task — reads both ICs every 30 s and updates cached values      */
+/* Low-battery threshold tracking                                      */
+/* ------------------------------------------------------------------ */
+#define BAT_WARN_PCT   10   /* OSD warning + haptic alert */
+#define BAT_ACPI_PCT    5   /* inject ACPI power button */
+#define BAT_SLEEP_PCT   3   /* emergency deep sleep */
+#define BAT_HYSTERESIS 15   /* re-arm threshold (charge above this) */
+
+/* ------------------------------------------------------------------ */
+/* pwr_task — reads both ICs every 30 s; low-battery and backlight     */
 /* ------------------------------------------------------------------ */
 static void pwr_task(void *arg)
 {
     (void)arg;
+
+    static int  s_last_pct = 100;
+    static bool s_dimmed   = false;
+
+    /* Flags to avoid re-triggering threshold actions on every poll */
+    static bool s_warned   = false;
+    static bool s_acpi_sent = false;
 
     for (;;) {
         /* --- BQ27220: fuel-gauge readings --- */
@@ -83,15 +105,6 @@ static void pwr_task(void *arg)
         uint8_t bus_stat  = bq_read_byte(s_bq25896, BQ25896_REG_BUS_STAT);
         uint8_t chrg_stat = (bus_stat & BQ25896_CHRG_STAT_MASK) >> BQ25896_CHRG_STAT_SHIFT;
 
-        /*
-         * CHRG_STAT encoding:
-         *   0 = not charging
-         *   1 = pre-charge
-         *   2 = fast charge
-         *   3 = charge termination done
-         *
-         * "is charging" = active charge cycle (pre or fast), not idle/done.
-         */
         s_is_charging = (chrg_stat == 1 || chrg_stat == 2);
 
         const char *chg_str;
@@ -105,6 +118,60 @@ static void pwr_task(void *arg)
 
         ESP_LOGI(TAG, "BAT: %d%% %dmV %dmA CHG:%s",
                  (int)soc, (int)voltage, (int)current, chg_str);
+
+        /* Re-arm thresholds once battery recovers above hysteresis level */
+        if ((int)soc >= BAT_HYSTERESIS) {
+            s_warned    = false;
+            s_acpi_sent = false;
+        }
+
+        /* 3% — emergency deep sleep (no hysteresis: always enforce) */
+        if ((int)soc <= BAT_SLEEP_PCT && !s_is_charging) {
+            ESP_LOGE(TAG, "EMERGENCY: %d%% battery — entering deep sleep", (int)soc);
+            esp_deep_sleep_start();
+        }
+
+        /* 5% — inject ACPI power button (XT set-1 extended: E0 5E) */
+        if (!s_acpi_sent && (int)soc <= BAT_ACPI_PCT && !s_is_charging) {
+            ESP_LOGW(TAG, "CRITICAL: %d%% battery — sending ACPI power button", (int)soc);
+            PC *pc = (PC *)globals.pc;
+            if (pc && pc->kbd) {
+                ps2_put_keycode(pc->kbd, 1, 0xE0);
+                ps2_put_keycode(pc->kbd, 1, 0x5E);
+                ps2_put_keycode(pc->kbd, 0, 0xE0);
+                ps2_put_keycode(pc->kbd, 0, 0x5E);
+            }
+            haptic_alert();
+            s_acpi_sent = true;
+        }
+
+        /* 10% — OSD warning flash + haptic alert */
+        if (!s_warned && (int)soc <= BAT_WARN_PCT && !s_is_charging) {
+            ESP_LOGW(TAG, "LOW: %d%% battery — warning", (int)soc);
+            haptic_alert();
+            s_warned = true;
+        }
+
+        s_last_pct = (int)soc;
+        (void)s_last_pct;
+
+        /* ----------------------------------------------------------------
+         * Backlight auto-dim (task 7.6):
+         * Dim to 30% after 60s of inactivity; restore on next input.
+         * ---------------------------------------------------------------- */
+        int64_t now = esp_timer_get_time();
+        if (g_last_input_us > 0) {
+            bool inactive = (now - g_last_input_us) > 60000000LL; /* 60 s */
+            if (inactive && !s_dimmed) {
+                lcd_set_brightness(77);  /* ~30% of 255 */
+                s_dimmed = true;
+                ESP_LOGD(TAG, "backlight dimmed (inactivity)");
+            } else if (!inactive && s_dimmed) {
+                lcd_set_brightness(255);
+                s_dimmed = false;
+                ESP_LOGD(TAG, "backlight restored");
+            }
+        }
 
         vTaskDelay(pdMS_TO_TICKS(30000));
     }

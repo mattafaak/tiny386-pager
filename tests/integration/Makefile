@@ -1,6 +1,6 @@
-.PHONY: all test-display test-vbe test-audio test-win95 test-win98 clean
+.PHONY: all test-display test-vbe test-audio test-win95 test-win98 test-keyboard-e2e clean
 
-all: test-display test-audio test-win95 test-win98
+all: test-display test-audio test-win95 test-win98 test-keyboard-e2e
 
 test-display:
 	@bash test_display.sh
@@ -16,6 +16,9 @@ test-win95:
 
 test-win98:
 	@bash test_win98_boot.sh
+
+test-keyboard-e2e:
+	@bash test_keyboard_e2e.sh
 
 clean:
 	@echo "Nothing to clean in integration tests"

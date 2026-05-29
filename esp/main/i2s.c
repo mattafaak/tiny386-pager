@@ -26,6 +26,8 @@
 #include "es8311_codec.h"
 
 #include "board_lora_pager.h"
+#include "common.h"
+#include "osd.h"
 #include "i2s.h"
 
 static const char *TAG = "i2s";
@@ -65,7 +67,19 @@ static void i2s_task(void *arg)
 
     ESP_LOGI(TAG, "i2s_task running on core %d", (int)xPortGetCoreID());
 
+    int last_vol = 70;
+
     for (;;) {
+        /* Apply volume changes from rotary encoder in OSD volume mode */
+        if (g_osd_volume_mode) {
+            int cur_vol = g_volume_pct;
+            if (cur_vol != last_vol) {
+                audio_set_volume(cur_vol);
+                osd_show_volume(cur_vol);
+                last_vol = cur_vol;
+            }
+        }
+
         mixer_cb_t  cb  = (mixer_cb_t)s_mixer_cb;
         void       *ctx = (void *)s_mixer_ctx;
 

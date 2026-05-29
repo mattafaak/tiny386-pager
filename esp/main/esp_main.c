@@ -20,6 +20,7 @@
 #include "keymap.h"
 #include "i2s.h"
 #include "rotary.h"
+#include "osd.h"
 
 static const char *TAG = "tiny386";
 
@@ -70,12 +71,12 @@ static void kbd_special(kbd_action_t action)
         break;
 
     case KBD_ACTION_OSD_VOLUME:
-        /* TODO(task-future): signal volume OSD task */
-        ESP_LOGI(TAG, "kbd_special: volume OSD requested (stub)");
+        g_osd_volume_mode = true;
+        osd_show_volume(g_volume_pct);
+        ESP_LOGI(TAG, "kbd_special: volume OSD — current %d%%", g_volume_pct);
         break;
 
     case KBD_ACTION_OSD_FULLSCREEN:
-        /* TODO(task-future): signal fullscreen OSD task */
         ESP_LOGI(TAG, "kbd_special: fullscreen OSD requested (stub)");
         break;
 
@@ -111,6 +112,10 @@ static void kbd_inject_scancode(uint8_t row, uint8_t col, bool pressed)
 /* ------------------------------------------------------------------ */
 EventGroupHandle_t global_event_group;
 struct Globals globals;
+
+volatile int     g_volume_pct      = 70;
+volatile bool    g_osd_volume_mode = false;
+volatile int64_t g_last_input_us   = 0;
 
 /* ------------------------------------------------------------------ */
 /* Forward declarations for platform drivers                           */

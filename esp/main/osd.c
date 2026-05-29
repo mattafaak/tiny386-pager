@@ -10,6 +10,7 @@
 #include "osd.h"
 #include "common.h"
 #include "power.h"
+#include "lcd_st7796.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <string.h>
@@ -121,10 +122,11 @@ void osd_update(void)
     if (!c || !c->fb) return;
     uint16_t *fb = (uint16_t *)c->fb;
 
-    /* Clear expired volume overlay */
+    /* Clear expired volume overlay and exit volume mode */
     if (s_volume_until_us > 0 && esp_timer_get_time() > s_volume_until_us) {
         fill_rect(fb, VOL_X, VOL_Y, VOL_W, VOL_H, COL_BLACK);
-        s_volume_until_us = 0;
+        s_volume_until_us  = 0;
+        g_osd_volume_mode  = false;
     }
 
     /* Draw status bar background */

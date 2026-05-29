@@ -16,6 +16,9 @@
 #include "esp_timer.h"
 
 #include <string.h>
+#include "common.h"
+#include "pc.h"
+#include "i8042.h"
 
 static const char *TAG = "lora";
 
@@ -43,6 +46,29 @@ static const char *TAG = "lora";
 
 /* 915 MHz RF frequency word: round(915e6 / 32e6 * 2^25) = 0x39300000 */
 #define RF_FREQ_WORD            0x39300000UL
+
+/* Remote keyboard packet protocol (task 6.2)
+ * Format: { magic[2], seq, scancode, state, crc8 }  — 6 bytes total
+ * magic = { 0x74 't', 0x38 '8' }
+ * state: 1 = make (key down), 0 = break (key up)
+ * crc8: CRC-8/SMBUS of bytes [0..4]
+ */
+#define PKT_MAGIC0  0x74u  /* 't' */
+#define PKT_MAGIC1  0x38u  /* '8' */
+#define PKT_SIZE    6
+
+static uint8_t crc8_smbus(const uint8_t *data, int len)
+{
+    uint8_t crc = 0;
+    for (int i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; b++) {
+            crc = (crc & 0x80u) ? (uint8_t)((crc << 1) ^ 0x07u)
+                                : (uint8_t)(crc << 1);
+        }
+    }
+    return crc;
+}
 
 static spi_device_handle_t s_spi = NULL;
 
@@ -308,6 +334,7 @@ static void lora_task(void *arg)
     ESP_LOGI(TAG, "lora_task: continuous RX started");
 
     static uint8_t pkt_buf[256];
+    uint8_t s_last_seq = 0xFF; /* for packet dedup */
 
     for (;;) {
         /* Poll DIO1 (active high when IRQ pending) */
@@ -320,6 +347,25 @@ static void lora_task(void *arg)
                 if (pkt_len > 0) {
                     sx_read_buffer(buf_offset, pkt_buf, pkt_len);
                     ESP_LOGI(TAG, "RxDone: %u bytes received", pkt_len);
+
+                    /* Remote keyboard packet protocol (task 6.2) */
+                    if (pkt_len == PKT_SIZE &&
+                        pkt_buf[0] == PKT_MAGIC0 &&
+                        pkt_buf[1] == PKT_MAGIC1 &&
+                        crc8_smbus(pkt_buf, 5) == pkt_buf[5]) {
+                        uint8_t seq      = pkt_buf[2];
+                        uint8_t scancode = pkt_buf[3];
+                        uint8_t state    = pkt_buf[4]; /* 1=make, 0=break */
+                        if (seq != s_last_seq) {
+                            s_last_seq = seq;
+                            PC *pc = (PC *)globals.pc;
+                            if (pc && pc->kbd) {
+                                ps2_put_keycode(pc->kbd, (int)state, (int)scancode);
+                                ESP_LOGD(TAG, "remote kbd: sc=0x%02X state=%u",
+                                         scancode, state);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -340,6 +386,15 @@ static void lora_task(void *arg)
 /* ------------------------------------------------------------------ */
 /* lora_init                                                            */
 /* ------------------------------------------------------------------ */
+
+void lora_send_beacon(void)
+{
+    /* Pairing beacon: magic + zero seq/scancode/state, valid CRC */
+    uint8_t pkt[PKT_SIZE] = { PKT_MAGIC0, PKT_MAGIC1, 0x00, 0x00, 0x00, 0x00 };
+    pkt[5] = crc8_smbus(pkt, 5);
+    lora_send(pkt, PKT_SIZE);
+    ESP_LOGI(TAG, "lora_send_beacon: beacon transmitted");
+}
 
 void lora_init(void)
 {
