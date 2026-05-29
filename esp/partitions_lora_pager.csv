@@ -1,0 +1,25 @@
+# ESP-IDF Partition Table — LilyGO T-LoRa Pager (16MB flash)
+#
+# Flash size: 16MB = 0x1000000 bytes
+# Partition table itself lives at 0x8000 (default ESP-IDF offset, not listed here).
+#
+# Size verification (all values hex):
+#   nvs       0x9000  ..  0xF000   = 0x006000  (  24 KB)
+#   phy_init  0xF000  ..  0x10000  = 0x001000  (   4 KB)
+#   factory   0x10000 ..  0x210000 = 0x200000  (2048 KB =  2 MB)
+#   bios.bin  0x210000 . 0x230000  = 0x020000  ( 128 KB)
+#   vgabios   0x230000 . 0x240000  = 0x010000  (  64 KB)
+#   storage   0x240000 . 0x1000000 = 0xDC0000  (~14208 KB = ~13.875 MB)
+#   -------------------------------------------------------
+#   Total end: 0x1000000 = 16 MB  ✓  (fits exactly in 16MB flash)
+#
+# Primary storage is SD card mounted at /sdcard.
+# The storage partition is the fallback FAT filesystem at /spiflash.
+#
+# Name,          Type,  SubType,   Offset,    Size,    Flags
+nvs,             data,  nvs,       0x9000,    0x6000,
+phy_init,        data,  phy,       0xf000,    0x1000,
+factory,         app,   factory,   0x10000,   0x200000,
+bios.bin,        data,  undefined, 0x210000,  0x20000,
+vgabios.bin,     data,  undefined, 0x230000,  0x10000,
+storage,         data,  fat,       0x240000,  0xDC0000,
