@@ -7,7 +7,8 @@ struct Globals {
     void *kbd;
     void *mouse;
     void *panel;
-    void *panel_fb;  /* NULL for T-LoRa (no RGB DMA panel — uses SPI) */
+    void *panel_fb;   /* NULL for T-LoRa (no RGB DMA panel — uses SPI) */
+    void *pc_console; /* Console* — shared between i386_task and vga_task */
 };
 
 extern EventGroupHandle_t global_event_group;

@@ -10,9 +10,11 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_psram.h"
+#include "esp_cpu.h"
 #include "board_lora_pager.h"
 #include "lcd_st7796.h"
 #include "common.h"
+#include "pc.h"
 
 static const char *TAG = "tiny386";
 
@@ -26,6 +28,46 @@ struct Globals globals;
 /* Forward declarations for platform drivers                           */
 /* ------------------------------------------------------------------ */
 void storage_init(void);
+
+/* ------------------------------------------------------------------ */
+/* Platform HAL stubs required by pc.h / core                          */
+/* ------------------------------------------------------------------ */
+
+/*
+ * load_rom — load a ROM image from the filesystem into physical memory.
+ * Returns the length of the file, or -1 on error.
+ */
+int load_rom(void *phys_mem, const char *file, uword addr, int backward)
+{
+    if (!file || !file[0]) return -1;
+    FILE *fp = fopen(file, "rb");
+    if (!fp) {
+        ESP_LOGE(TAG, "load_rom: cannot open '%s'", file);
+        return -1;
+    }
+    fseek(fp, 0, SEEK_END);
+    int len = (int)ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    uint8_t *dst = (uint8_t *)phys_mem + addr;
+    if (backward) {
+        /* ROM loaded at end of 1 MB: adjust for size */
+        dst = (uint8_t *)phys_mem + addr - len;
+    }
+    int n = (int)fread(dst, 1, len, fp);
+    fclose(fp);
+    if (n != len) {
+        ESP_LOGE(TAG, "load_rom: short read from '%s' (%d/%d)", file, n, len);
+        return -1;
+    }
+    ESP_LOGI(TAG, "load_rom: loaded '%s' (%d bytes) @ 0x%05x", file, len, (unsigned)addr);
+    return len;
+}
+
+/*
+ * esp32_send_packet — NE2000 network send hook; NULL means no WiFi bridge yet.
+ * Defined as an atomic function pointer so wifi.c can swap it in later.
+ */
+void (*_Atomic esp32_send_packet)(uint8_t *buf, int size) = NULL;
 
 /* ------------------------------------------------------------------ */
 /* Timing                                                              */
@@ -106,7 +148,8 @@ void *fbmalloc(long size)
  * NN = number of stripes used for chunked DMA push to the LCD.
  * 222 / 10 = 22.2 → use 22 full stripes of 10 rows (+ 1 partial at end).
  */
-#define NN 22
+#define NN       22
+#define STRIPE_H 10  /* rows per stripe */
 
 typedef struct {
     void    *pc;   /* PC * — forward declared; filled in later tasks */
@@ -147,6 +190,128 @@ Console *console_init(int width, int height)
 }
 
 /* ------------------------------------------------------------------ */
+/* VGA → LCD pipeline                                                  */
+/* ------------------------------------------------------------------ */
+
+/*
+ * redraw() — called by the VGA emulator when pixels change.
+ * Pushes the full framebuffer to the LCD in NN stripes of STRIPE_H rows
+ * to avoid large single DMA transfers.  Between each stripe we call
+ * vga_step() so the emulator can advance while we flush.
+ */
+static void redraw(void *opaque, int x, int y, int w, int h)
+{
+    (void)x; (void)y; (void)w; (void)h;
+    Console *s = opaque;
+    for (int i = 0; i < NN; i++) {
+        int row_start = i * STRIPE_H;
+        int row_end   = row_start + STRIPE_H;
+        if (row_end > LCD_HEIGHT) row_end = LCD_HEIGHT;
+        int rows = row_end - row_start;
+        if (rows <= 0) break;
+
+        /* Copy stripe from full framebuffer into the DMA stripe buffer */
+        uint16_t *src = (uint16_t *)s->fb + row_start * LCD_WIDTH;
+        memcpy(s->fb1, src, (size_t)LCD_WIDTH * rows * 2);
+
+        /* Push stripe to LCD */
+        lcd_draw(0, row_start, LCD_WIDTH - 1, row_end - 1, s->fb1);
+
+        /* Let the VGA emulator advance one step between stripe flushes */
+        vga_step(((PC *)s->pc)->vga);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* PC main loop (runs on Core 1 via i386_task)                         */
+/* ------------------------------------------------------------------ */
+
+static int pc_main(const char *file)
+{
+    PCConfig conf;
+    memset(&conf, 0, sizeof(conf));
+    /* Sensible defaults in case the INI file is absent or incomplete */
+    conf.mem_size     = 8 * 1024 * 1024;
+    conf.vga_mem_size = 256 * 1024;
+    conf.cpu_gen      = 4;
+    conf.fpu          = 0;
+
+    int err = ini_parse(file, parse_conf_ini, &conf);
+    if (err) {
+        ESP_LOGW(TAG, "pc_main: ini_parse('%s') returned %d — using defaults", file, err);
+    }
+
+    /* Force display geometry to match the physical LCD */
+    if (conf.width != LCD_WIDTH || conf.height != LCD_HEIGHT) {
+        ESP_LOGW(TAG, "pc_main: fixing resolution %dx%d -> %dx%d",
+                 conf.width, conf.height, LCD_WIDTH, LCD_HEIGHT);
+        conf.width  = LCD_WIDTH;
+        conf.height = LCD_HEIGHT;
+    }
+
+    Console *console = console_init(conf.width, conf.height);
+    globals.pc_console = console;
+
+    PC *pc = pc_new(redraw, console, (u8 *)console->fb, &conf);
+    console->pc = pc;
+    globals.pc    = pc;
+    globals.kbd   = pc->kbd;
+    globals.mouse = pc->mouse;
+
+    /* Signal vga_task (and any other waiters) that the PC is ready */
+    xEventGroupSetBits(global_event_group, EVENT_PC_READY);
+
+    load_bios_and_reset(pc);
+
+    pc->boot_start_time = get_uticks();
+    for (; pc->shutdown_state != 8;) {
+        pc_step(pc);
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* FreeRTOS tasks                                                       */
+/* ------------------------------------------------------------------ */
+
+/*
+ * i386_task — wrapper that waits for the LCD to be ready then starts
+ * the PC emulator main loop.  Pinned to Core 1.
+ */
+static void i386_task(void *arg)
+{
+    const char *config_file = (const char *)arg;
+    ESP_LOGI(TAG, "i386_task: running on core %d", (int)esp_cpu_get_core_id());
+
+    /* Wait for LCD to be initialised before touching the frame buffer */
+    xEventGroupWaitBits(global_event_group, EVENT_LCD_READY,
+                        pdFALSE, pdFALSE, portMAX_DELAY);
+
+    pc_main(config_file);
+    vTaskDelete(NULL);
+}
+
+/*
+ * vga_task — drives vga_step() on Core 0, interleaved with the DMA
+ * stripe pipeline that redraw() kicks off from Core 1.
+ */
+void vga_task(void *arg)
+{
+    (void)arg;
+    ESP_LOGI(TAG, "vga_task: running on core %d", (int)esp_cpu_get_core_id());
+
+    /* Wait until pc_main() has constructed the PC and set EVENT_PC_READY */
+    xEventGroupWaitBits(global_event_group, EVENT_PC_READY,
+                        pdFALSE, pdFALSE, portMAX_DELAY);
+
+    Console *s = (Console *)globals.pc_console;
+    for (;;) {
+        vga_step(((PC *)s->pc)->vga);
+        vTaskDelay(1); /* yield to other Core 0 tasks */
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* app_main                                                            */
 /* ------------------------------------------------------------------ */
 void app_main(void)
@@ -170,12 +335,16 @@ void app_main(void)
     ESP_LOGI(TAG, "PSRAM pool: %p, %lu MB",
              psram_pool, (unsigned long)psram_len / (1024UL * 1024UL));
 
-    /* Allocate DMA frame buffer */
-    Console *console = console_init(LCD_WIDTH, LCD_HEIGHT);
-    (void)console; /* used in tasks 2.3, 2.4 */
-
-    /* pc_new() and task creation are wired up in tasks 2.3, 2.4 */
-
+    /* Signal that the LCD is ready; i386_task waits on this bit */
     xEventGroupSetBits(global_event_group, EVENT_LCD_READY);
-    ESP_LOGI(TAG, "tiny386-pager: init complete (stub)");
+    ESP_LOGI(TAG, "tiny386-pager: LCD ready, launching tasks");
+
+    /* Launch PC emulator on Core 1 (high priority) */
+    xTaskCreatePinnedToCore(i386_task, "i386_main", 8192,
+                            (void *)"/sdcard/tiny386.ini", 3, NULL, 1);
+
+    /* Launch VGA display-flush task on Core 0 (low priority) */
+    xTaskCreatePinnedToCore(vga_task, "vga_task", 4096, NULL, 0, NULL, 0);
+
+    ESP_LOGI(TAG, "tiny386-pager: init complete");
 }
