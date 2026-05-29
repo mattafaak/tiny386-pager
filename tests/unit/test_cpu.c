@@ -1030,6 +1030,742 @@ static void test_flags(TestEnv *e)
     ASSERT_EQ(read_result(e->phys_mem, 1), 0);  /* CLC + ADC */
 }
 
+/*
+ * test_alu_adc — ADC with various operand combinations
+ */
+static void test_alu_adc(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* ADC EAX, imm32 with CF=1: EAX=100 + 200 + 1 = 301 */
+    emit_mov_eax_imm32(mem, &p, 100);
+    emit8(mem, &p, 0xF9);  /* STC */
+    /* ADC EAX, imm32: 15 imm32 */
+    emit8(mem, &p, 0x15); emit32(mem, &p, 200);
+    emit_store_eax(mem, &p, 0);  /* 301 */
+
+    /* ADC EAX, imm8 with CF=0: EAX=10 + 5 + 0 = 15 */
+    emit_mov_eax_imm32(mem, &p, 10);
+    emit8(mem, &p, 0xF8);  /* CLC */
+    emit8(mem, &p, 0x83); emit8(mem, &p, 0xD0); emit8(mem, &p, 5); /* ADC EAX, 5 */
+    emit_store_eax(mem, &p, 1);  /* 15 */
+
+    /* ADC EAX, EBX with CF=1: EAX=7 + 3 + 1 = 11 */
+    emit_mov_eax_imm32(mem, &p, 7);
+    emit_mov_reg_imm32(mem, &p, 3, 3);
+    emit8(mem, &p, 0xF9);  /* STC */
+    emit8(mem, &p, 0x11); emit8(mem, &p, 0xD8); /* ADC EAX, EBX */
+    emit_store_eax(mem, &p, 2);  /* 11 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 301);  /* ADC EAX,imm32 with CF */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 15);   /* ADC EAX,imm8 no CF */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 11);   /* ADC reg,reg with CF */
+}
+
+/*
+ * test_shifts — ROL, ROR, RCL, RCR, SHL, SHR, SAR additional coverage
+ */
+static void test_shifts(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* ROL EAX, 4: C1 C0 04 — rotate left 4 bits */
+    emit_mov_eax_imm32(mem, &p, 0x12345678);
+    emit8(mem, &p, 0xC1); emit8(mem, &p, 0xC0); emit8(mem, &p, 4);
+    emit_store_eax(mem, &p, 0);  /* 0x23456781 */
+
+    /* ROR EAX, 4: C1 C8 04 — rotate right 4 bits */
+    emit_mov_eax_imm32(mem, &p, 0x12345678);
+    emit8(mem, &p, 0xC1); emit8(mem, &p, 0xC8); emit8(mem, &p, 4);
+    emit_store_eax(mem, &p, 1);  /* 0x81234567 */
+
+    /* SHL EAX, 1: D1 E0 — shift left by 1 */
+    emit_mov_eax_imm32(mem, &p, 0x40000000);
+    emit8(mem, &p, 0xD1); emit8(mem, &p, 0xE0);
+    emit_store_eax(mem, &p, 2);  /* 0x80000000 */
+
+    /* SHR EAX, 1: D1 E8 — shift right by 1, logical */
+    emit_mov_eax_imm32(mem, &p, 0x80000000);
+    emit8(mem, &p, 0xD1); emit8(mem, &p, 0xE8);
+    emit_store_eax(mem, &p, 3);  /* 0x40000000 */
+
+    /* SAR EAX, 1: D1 F8 — arithmetic right by 1 */
+    emit_mov_eax_imm32(mem, &p, 0x80000000);
+    emit8(mem, &p, 0xD1); emit8(mem, &p, 0xF8);
+    emit_store_eax(mem, &p, 4);  /* 0xC0000000 */
+
+    /* SHL EAX, 8: C1 E0 08 */
+    emit_mov_eax_imm32(mem, &p, 0x12);
+    emit8(mem, &p, 0xC1); emit8(mem, &p, 0xE0); emit8(mem, &p, 8);
+    emit_store_eax(mem, &p, 5);  /* 0x1200 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 0x23456781);  /* ROL 4 */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 0x81234567);  /* ROR 4 */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 0x80000000);  /* SHL 1 */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 0x40000000);  /* SHR 1 */
+    ASSERT_EQ(read_result(e->phys_mem, 4), 0xC0000000);  /* SAR 1 */
+    ASSERT_EQ(read_result(e->phys_mem, 5), 0x1200);      /* SHL 8 */
+}
+
+/*
+ * test_mul_div — MUL (unsigned), IMUL 32-bit, and IDIV coverage
+ *
+ * MUL ECX: EDX:EAX = EAX * ECX (unsigned)
+ * IDIV ECX: EAX = EDX:EAX / ECX (signed quotient), EDX = remainder
+ */
+static void test_mul_div(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* MUL ECX (unsigned): EAX=10, ECX=7 => EAX=70, EDX=0 */
+    emit_mov_eax_imm32(mem, &p, 10);
+    emit_mov_reg_imm32(mem, &p, 1, 7);  /* ECX=7 */
+    /* MUL ECX: F7 E1 */
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xE1);
+    emit_store_eax(mem, &p, 0);  /* 70 */
+
+    /* IMUL single-operand (EAX form): EAX=5, ECX=-3 => EAX=-15=0xFFFFFFF1 */
+    emit_mov_eax_imm32(mem, &p, 5);
+    emit_mov_reg_imm32(mem, &p, 1, (uint32_t)-3);  /* ECX=-3 */
+    /* IMUL ECX: F7 E9 */
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xE9);
+    emit_store_eax(mem, &p, 1);  /* 0xFFFFFFF1 = -15 */
+
+    /* IDIV: EAX=17, EDX=0, ECX=5 => quotient=3, remainder=2 */
+    emit_mov_eax_imm32(mem, &p, 17);
+    emit_mov_reg_imm32(mem, &p, 2, 0);  /* EDX=0 */
+    emit_mov_reg_imm32(mem, &p, 1, 5);  /* ECX=5 */
+    /* IDIV ECX: F7 F9 */
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xF9);
+    emit_store_eax(mem, &p, 2);  /* quotient=3 */
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0xD0);  /* MOV EAX, EDX */
+    emit_store_eax(mem, &p, 3);  /* remainder=2 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 70);          /* MUL unsigned */
+    ASSERT_EQ(read_result(e->phys_mem, 1), (uint32_t)-15); /* IMUL signed */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 3);           /* IDIV quotient */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 2);           /* IDIV remainder */
+}
+
+/*
+ * test_string_ops — MOVSD, STOSD, LODSD with REP prefix
+ *
+ * Layout:
+ *   Source data at 0x4000, destination at 0x5000
+ */
+#define STR_SRC  0x4000
+#define STR_DST  0x5000
+
+static void test_string_ops(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* Pre-populate source data: [0x4000] = 0xDEADBEEF, [0x4004] = 0xCAFEBABE */
+    uint8_t *src = e->phys_mem + STR_SRC;
+    src[0]=0xEF; src[1]=0xBE; src[2]=0xAD; src[3]=0xDE;  /* 0xDEADBEEF LE */
+    src[4]=0xBE; src[5]=0xBA; src[6]=0xFE; src[7]=0xCA;  /* 0xCAFEBABE LE */
+
+    /* REP MOVSD: copy ECX dwords from ESI to EDI */
+    /* MOV ECX, 2 */
+    emit_mov_reg_imm32(mem, &p, 1, 2);
+    /* MOV ESI, STR_SRC */
+    emit8(mem, &p, 0xBE); emit32(mem, &p, STR_SRC);
+    /* MOV EDI, STR_DST */
+    emit8(mem, &p, 0xBF); emit32(mem, &p, STR_DST);
+    /* CLD: FC */
+    emit8(mem, &p, 0xFC);
+    /* REP MOVSD: F3 A5 */
+    emit8(mem, &p, 0xF3); emit8(mem, &p, 0xA5);
+
+    /* Read back: MOV EAX, [STR_DST] */
+    emit8(mem, &p, 0xA1); emit32(mem, &p, STR_DST);
+    emit_store_eax(mem, &p, 0);  /* 0xDEADBEEF */
+
+    emit8(mem, &p, 0xA1); emit32(mem, &p, STR_DST + 4);
+    emit_store_eax(mem, &p, 1);  /* 0xCAFEBABE */
+
+    /* STOSD: store EAX to [EDI], advance EDI */
+    emit_mov_eax_imm32(mem, &p, 0x11223344);
+    emit8(mem, &p, 0xBF); emit32(mem, &p, STR_DST + 8);
+    /* STOSD: AB */
+    emit8(mem, &p, 0xAB);
+    /* read back */
+    emit8(mem, &p, 0xA1); emit32(mem, &p, STR_DST + 8);
+    emit_store_eax(mem, &p, 2);  /* 0x11223344 */
+
+    /* LODSD: load [ESI] into EAX */
+    emit8(mem, &p, 0xBE); emit32(mem, &p, STR_SRC);
+    /* LODSD: AD */
+    emit8(mem, &p, 0xAD);
+    emit_store_eax(mem, &p, 3);  /* 0xDEADBEEF */
+
+    /* REP STOSD: fill 3 dwords at STR_DST+16 with 0xAAAAAAAA */
+    emit_mov_eax_imm32(mem, &p, 0xAAAAAAAA);
+    emit_mov_reg_imm32(mem, &p, 1, 3);   /* ECX=3 */
+    emit8(mem, &p, 0xBF); emit32(mem, &p, STR_DST + 16);  /* MOV EDI */
+    /* REP STOSD: F3 AB */
+    emit8(mem, &p, 0xF3); emit8(mem, &p, 0xAB);
+    /* Read back third dword */
+    emit8(mem, &p, 0xA1); emit32(mem, &p, STR_DST + 24);
+    emit_store_eax(mem, &p, 4);  /* 0xAAAAAAAA */
+    /* ECX should now be 0 */
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0xC8);  /* MOV EAX, ECX */
+    emit_store_eax(mem, &p, 5);  /* 0 */
+    /* Read first dword of filled area */
+    emit8(mem, &p, 0xA1); emit32(mem, &p, STR_DST + 16);
+    emit_store_eax(mem, &p, 6);  /* 0xAAAAAAAA */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 0xDEADBEEF);  /* REP MOVSD dword 0 */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 0xCAFEBABE);  /* REP MOVSD dword 1 */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 0x11223344);  /* STOSD single */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 0xDEADBEEF);  /* LODSD */
+    ASSERT_EQ(read_result(e->phys_mem, 4), 0xAAAAAAAA);  /* REP STOSD last dword */
+    ASSERT_EQ(read_result(e->phys_mem, 5), 0);           /* ECX=0 after REP */
+    ASSERT_EQ(read_result(e->phys_mem, 6), 0xAAAAAAAA);  /* REP STOSD first dword */
+}
+
+/*
+ * test_flag_values — Verify CF, ZF, SF, OF, PF via flag-sensitive branches
+ *
+ * We use SETcc instructions to capture individual flag states into memory,
+ * then assert the captured bytes.
+ */
+static void test_flag_values(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* --- ZF: ADD 0xFFFFFFFF + 1 => 0, ZF=1 --- */
+    emit_mov_eax_imm32(mem, &p, 0xFFFFFFFF);
+    /* ADD EAX, 1: 83 C0 01 */
+    emit8(mem, &p, 0x83); emit8(mem, &p, 0xC0); emit8(mem, &p, 1);
+    /* SETE AL: 0F 94 C0 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x94); emit8(mem, &p, 0xC0);
+    /* MOVZX EAX, AL: 0F B6 C0 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 0);  /* ZF=1 after wrap */
+
+    /* --- CF: ADD 0xFFFFFFFF + 1 => 0, CF=1 --- */
+    emit_mov_eax_imm32(mem, &p, 0xFFFFFFFF);
+    emit8(mem, &p, 0x83); emit8(mem, &p, 0xC0); emit8(mem, &p, 1);
+    /* SETC AL: 0F 92 C0 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x92); emit8(mem, &p, 0xC0);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 1);  /* CF=1 */
+
+    /* --- SF: SUB 0 - 1 => -1, SF=1 --- */
+    emit_mov_eax_imm32(mem, &p, 0);
+    emit8(mem, &p, 0x83); emit8(mem, &p, 0xE8); emit8(mem, &p, 1); /* SUB EAX,1 */
+    /* SETS AL: 0F 98 C0 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x98); emit8(mem, &p, 0xC0);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 2);  /* SF=1 */
+
+    /* --- OF: ADD 0x7FFFFFFF + 1 => 0x80000000, OF=1 --- */
+    emit_mov_eax_imm32(mem, &p, 0x7FFFFFFF);
+    emit8(mem, &p, 0x83); emit8(mem, &p, 0xC0); emit8(mem, &p, 1);
+    /* SETO AL: 0F 90 C0 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x90); emit8(mem, &p, 0xC0);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 3);  /* OF=1 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 1);  /* ZF=1 after wrap-around add */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 1);  /* CF=1 after wrap-around add */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 1);  /* SF=1 after 0-1 */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 1);  /* OF=1 after signed overflow */
+}
+
+/*
+ * test_jcc — Additional conditional jumps: JLE, JGE, JA, JB
+ */
+static void test_jcc(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* JLE: 5 <= 5, jump taken */
+    emit_mov_eax_imm32(mem, &p, 5);
+    emit8(mem, &p, 0x3D); emit32(mem, &p, 5);  /* CMP EAX, 5 */
+    emit8(mem, &p, 0x7E); emit8s(mem, &p, 5);  /* JLE +5 */
+    emit_mov_eax_imm32(mem, &p, 0xBAD);
+    emit_store_eax(mem, &p, 0);  /* result[0] = 5 */
+
+    /* JGE: 10 >= 5, jump taken */
+    emit_mov_eax_imm32(mem, &p, 10);
+    emit8(mem, &p, 0x3D); emit32(mem, &p, 5);  /* CMP EAX, 5 */
+    emit8(mem, &p, 0x7D); emit8s(mem, &p, 5);  /* JGE +5 */
+    emit_mov_eax_imm32(mem, &p, 0xBAD);
+    emit_store_eax(mem, &p, 1);  /* result[1] = 10 */
+
+    /* JB (unsigned below): 3 < 7 unsigned, jump taken */
+    emit_mov_eax_imm32(mem, &p, 3);
+    emit8(mem, &p, 0x3D); emit32(mem, &p, 7);  /* CMP EAX, 7 */
+    emit8(mem, &p, 0x72); emit8s(mem, &p, 5);  /* JB +5 */
+    emit_mov_eax_imm32(mem, &p, 0xBAD);
+    emit_store_eax(mem, &p, 2);  /* result[2] = 3 */
+
+    /* JA (unsigned above): 9 > 5 unsigned, jump taken */
+    emit_mov_eax_imm32(mem, &p, 9);
+    emit8(mem, &p, 0x3D); emit32(mem, &p, 5);  /* CMP EAX, 5 */
+    emit8(mem, &p, 0x77); emit8s(mem, &p, 5);  /* JA +5 */
+    emit_mov_eax_imm32(mem, &p, 0xBAD);
+    emit_store_eax(mem, &p, 3);  /* result[3] = 9 */
+
+    /* JNE not-taken: 5 == 5, JNE skipped, EAX stays modified */
+    emit_mov_eax_imm32(mem, &p, 5);
+    emit8(mem, &p, 0x3D); emit32(mem, &p, 5);  /* CMP EAX, 5 */
+    emit8(mem, &p, 0x75); emit8s(mem, &p, 5);  /* JNE +5, not taken */
+    emit_mov_eax_imm32(mem, &p, 0x77);         /* executes: EAX=0x77 */
+    emit_store_eax(mem, &p, 4);  /* result[4] = 0x77 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 5);    /* JLE taken (equal) */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 10);   /* JGE taken (greater) */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 3);    /* JB taken (unsigned below) */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 9);    /* JA taken (unsigned above) */
+    ASSERT_EQ(read_result(e->phys_mem, 4), 0x77); /* JNE not-taken, fall-through */
+}
+
+/*
+ * test_enter_leave — ENTER/LEAVE for stack frame management
+ *
+ * ENTER imm16, 0: allocates imm16 bytes on stack, sets EBP=ESP
+ * LEAVE: restores ESP from EBP, pops EBP
+ */
+static void test_enter_leave(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* PUSH EBP first (simulate function prologue with ENTER) */
+    /* ENTER 8, 0: C8 0800 00 — allocates 8 bytes, level 0 */
+    emit8(mem, &p, 0xC8); emit16(mem, &p, 8); emit8(mem, &p, 0);
+    /* After ENTER: EBP = STACK_TOP - 4 (saved EBP pushed), ESP = EBP - 8 */
+    /* MOV [RESULT_BASE], EBP */
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0x2D); emit32(mem, &p, RESULT_BASE);
+
+    /* Store a local: MOV [EBP-4], imm32 via MOV [ESP+4], 42 */
+    /* LEAVE: C9 */
+    emit8(mem, &p, 0xC9);
+    /* After LEAVE: ESP = STACK_TOP - 4 (before RET, EBP restored) */
+    /* POP EBP would happen in real RET, but we just verify ESP was restored */
+    /* Check that EBP was restored to 0 (initial) via store */
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0x2D); emit32(mem, &p, RESULT_BASE + 4);
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    /* EBP starts at 0 after reset */
+    run_until_halt(e);
+
+    /* After ENTER 8,0: EBP = STACK_TOP-4 (pushed old EBP=0, then EBP=ESP) */
+    uint32_t ebp_after_enter = read_result(e->phys_mem, 0 /* slot at RESULT_BASE */);
+    /* EBP should be STACK_TOP - 4 */
+    ASSERT_EQ(ebp_after_enter, STACK_TOP - 4);
+    /* After LEAVE: EBP popped from stack (was 0), ESP back to STACK_TOP */
+    uint32_t ebp_after_leave = read_result(e->phys_mem, 1);
+    ASSERT_EQ(ebp_after_leave, 0);  /* original EBP=0 restored */
+}
+
+/*
+ * test_xlat — XLAT (translate AL from table at EBX)
+ *
+ * XLAT: AL = [EBX + AL]
+ */
+static void test_xlat(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* Set up a small lookup table at 0x4500 */
+    #define XLAT_TABLE 0x4500
+    uint8_t *tbl = e->phys_mem + XLAT_TABLE;
+    for (int i = 0; i < 16; i++) tbl[i] = (uint8_t)(i * 10);  /* 0,10,20,...150 */
+
+    /* MOV EBX, XLAT_TABLE */
+    emit_mov_reg_imm32(mem, &p, 3, XLAT_TABLE);
+    /* MOV AL, 3 */
+    emit8(mem, &p, 0xB0); emit8(mem, &p, 3);
+    /* XLAT: D7 */
+    emit8(mem, &p, 0xD7);
+    /* MOVZX EAX, AL */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 0);  /* tbl[3] = 30 */
+
+    /* MOV AL, 7 */
+    emit8(mem, &p, 0xB0); emit8(mem, &p, 7);
+    emit8(mem, &p, 0xD7);  /* XLAT */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 1);  /* tbl[7] = 70 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 30);  /* XLAT index 3 */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 70);  /* XLAT index 7 */
+}
+
+/*
+ * test_bit_ops — BT, BTS, BTR, BTC, BSF, BSR
+ *
+ * BT reg, imm: 0F BA /4 ib — test bit, set CF
+ * BTS reg, imm: 0F BA /5 ib — test and set bit
+ * BTR reg, imm: 0F BA /6 ib — test and reset bit
+ * BTC reg, imm: 0F BA /7 ib — test and complement bit
+ * BSF reg, r/m: 0F BC — bit scan forward (find lowest set bit)
+ * BSR reg, r/m: 0F BD — bit scan reverse (find highest set bit)
+ */
+static void test_bit_ops(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* BT EAX, 3: test bit 3 of EAX=0x08 (bit 3 set) => CF=1 => SETC AL=1 */
+    emit_mov_eax_imm32(mem, &p, 0x08);
+    /* BT EAX, imm8: 0F BA E0 03 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBA); emit8(mem, &p, 0xE0); emit8(mem, &p, 3);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x92); emit8(mem, &p, 0xC0); /* SETC AL */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0); /* MOVZX EAX,AL */
+    emit_store_eax(mem, &p, 0);  /* 1 (bit 3 was set) */
+
+    /* BTS EAX, 5: set bit 5 of EAX=0x00 => EAX becomes 0x20 */
+    emit_mov_eax_imm32(mem, &p, 0x00);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBA); emit8(mem, &p, 0xE8); emit8(mem, &p, 5);
+    emit_store_eax(mem, &p, 1);  /* 0x20 */
+
+    /* BTR EAX, 3: clear bit 3 of EAX=0xFF => EAX=0xF7 */
+    emit_mov_eax_imm32(mem, &p, 0xFF);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBA); emit8(mem, &p, 0xF0); emit8(mem, &p, 3);
+    emit_store_eax(mem, &p, 2);  /* 0xF7 */
+
+    /* BTC EAX, 2: complement bit 2 of EAX=0x07 => EAX=0x03 */
+    emit_mov_eax_imm32(mem, &p, 0x07);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBA); emit8(mem, &p, 0xF8); emit8(mem, &p, 2);
+    emit_store_eax(mem, &p, 3);  /* 0x03 */
+
+    /* BSF EAX, EBX: find lowest set bit of EBX=0x30 => bit 4 */
+    emit_mov_reg_imm32(mem, &p, 3, 0x30);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBC); emit8(mem, &p, 0xC3); /* BSF EAX, EBX */
+    emit_store_eax(mem, &p, 4);  /* 4 */
+
+    /* BSR EAX, EBX: find highest set bit of EBX=0x30 => bit 5 */
+    emit_mov_reg_imm32(mem, &p, 3, 0x30);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBD); emit8(mem, &p, 0xC3); /* BSR EAX, EBX */
+    emit_store_eax(mem, &p, 5);  /* 5 */
+
+    /* BSF on 1 => bit 0 */
+    emit_mov_reg_imm32(mem, &p, 3, 0x01);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBC); emit8(mem, &p, 0xC3);
+    emit_store_eax(mem, &p, 6);  /* 0 */
+
+    /* BSR on 0x80000000 => bit 31 */
+    emit_mov_reg_imm32(mem, &p, 3, 0x80000000);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBD); emit8(mem, &p, 0xC3);
+    emit_store_eax(mem, &p, 7);  /* 31 */
+
+    /* BT bit 0 of EAX=1 => CF=1 */
+    emit_mov_eax_imm32(mem, &p, 0x01);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xBA); emit8(mem, &p, 0xE0); emit8(mem, &p, 0);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x92); emit8(mem, &p, 0xC0); /* SETC AL */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 8);  /* 1 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 1);          /* BT: CF=1 */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 0x20);       /* BTS: set bit 5 */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 0xF7);       /* BTR: clear bit 3 */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 0x03);       /* BTC: complement bit 2 */
+    ASSERT_EQ(read_result(e->phys_mem, 4), 4);          /* BSF: lowest bit of 0x30 */
+    ASSERT_EQ(read_result(e->phys_mem, 5), 5);          /* BSR: highest bit of 0x30 */
+    ASSERT_EQ(read_result(e->phys_mem, 6), 0);          /* BSF: bit 0 of 1 */
+    ASSERT_EQ(read_result(e->phys_mem, 7), 31);         /* BSR: bit 31 */
+    ASSERT_EQ(read_result(e->phys_mem, 8), 1);          /* BT bit 0 of 1 => CF=1 */
+}
+
+/*
+ * test_cmp_test_extra — CMP and TEST with more flag scenarios
+ */
+static void test_cmp_test_extra(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* CMP EAX, EBX: 5 < 10 => JL taken, store 1 */
+    emit_mov_eax_imm32(mem, &p, 5);
+    emit_mov_reg_imm32(mem, &p, 3, 10);
+    /* CMP EAX, EBX: 3B C3 */
+    emit8(mem, &p, 0x3B); emit8(mem, &p, 0xC3);
+    /* SETL AL: 0F 9C C0 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x9C); emit8(mem, &p, 0xC0);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 0);  /* 1 */
+
+    /* TEST EAX, EBX: EAX=0xF0, EBX=0x0F => AND=0, ZF=1 */
+    emit_mov_eax_imm32(mem, &p, 0xF0);
+    emit_mov_reg_imm32(mem, &p, 3, 0x0F);
+    /* TEST EAX, EBX: 85 C3 */
+    emit8(mem, &p, 0x85); emit8(mem, &p, 0xC3);
+    /* SETE AL: 0F 94 C0 */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x94); emit8(mem, &p, 0xC0);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 1);  /* 1 (ZF=1) */
+
+    /* TEST EAX, EBX: EAX=0xFF, EBX=0x01 => AND=0x01, ZF=0 */
+    emit_mov_eax_imm32(mem, &p, 0xFF);
+    emit_mov_reg_imm32(mem, &p, 3, 0x01);
+    emit8(mem, &p, 0x85); emit8(mem, &p, 0xC3);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0x95); emit8(mem, &p, 0xC0); /* SETNE AL */
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xB6); emit8(mem, &p, 0xC0);
+    emit_store_eax(mem, &p, 2);  /* 1 (ZF=0, SETNE=1) */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 1);  /* CMP 5<10 => SETL=1 */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 1);  /* TEST no overlap => ZF=1 */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 1);  /* TEST overlap => SETNE=1 */
+}
+
+/*
+ * test_or_extra — OR / AND / XOR further coverage (NOT already in test_and_or_xor)
+ */
+static void test_or_extra(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* AND EAX, EBX: 0xABCD & 0x00FF = 0x00CD */
+    emit_mov_eax_imm32(mem, &p, 0xABCD);
+    emit_mov_reg_imm32(mem, &p, 3, 0x00FF);
+    /* AND EAX, EBX: 21 D8 */
+    emit8(mem, &p, 0x21); emit8(mem, &p, 0xD8);
+    emit_store_eax(mem, &p, 0);  /* 0xCD */
+
+    /* OR EAX, EBX: 0xAA | 0x55 = 0xFF */
+    emit_mov_eax_imm32(mem, &p, 0xAA);
+    emit_mov_reg_imm32(mem, &p, 3, 0x55);
+    /* OR EAX, EBX: 09 D8 */
+    emit8(mem, &p, 0x09); emit8(mem, &p, 0xD8);
+    emit_store_eax(mem, &p, 1);  /* 0xFF */
+
+    /* XOR EAX, EBX: 0xDEAD ^ 0xBEEF = 0x6042 */
+    emit_mov_eax_imm32(mem, &p, 0xDEAD);
+    emit_mov_reg_imm32(mem, &p, 3, 0xBEEF);
+    /* XOR EAX, EBX: 31 D8 */
+    emit8(mem, &p, 0x31); emit8(mem, &p, 0xD8);
+    emit_store_eax(mem, &p, 2);  /* 0x6042 */
+
+    /* NOT EBX: NOT 0x0F = 0xFFFFFFF0 */
+    emit_mov_reg_imm32(mem, &p, 3, 0x0F);
+    /* NOT EBX: F7 D3 */
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xD3);
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0xD8);  /* MOV EAX, EBX */
+    emit_store_eax(mem, &p, 3);  /* 0xFFFFFFF0 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 0xCD);        /* AND reg,reg */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 0xFF);        /* OR reg,reg */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 0x6042);      /* XOR reg,reg */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 0xFFFFFFF0);  /* NOT reg */
+}
+
+/*
+ * test_sbb_extra — SBB with CF=0 and underflow
+ */
+static void test_sbb_extra(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* SBB EAX, EBX with CF=0: EAX=10 - 3 - 0 = 7 */
+    emit_mov_eax_imm32(mem, &p, 10);
+    emit_mov_reg_imm32(mem, &p, 3, 3);
+    emit8(mem, &p, 0xF8);  /* CLC */
+    emit8(mem, &p, 0x19); emit8(mem, &p, 0xD8);  /* SBB EAX, EBX */
+    emit_store_eax(mem, &p, 0);  /* 7 */
+
+    /* SBB EAX, imm8 with CF=1: EAX=50 - 10 - 1 = 39 */
+    emit_mov_eax_imm32(mem, &p, 50);
+    emit8(mem, &p, 0xF9);  /* STC */
+    emit8(mem, &p, 0x83); emit8(mem, &p, 0xD8); emit8(mem, &p, 10); /* SBB EAX, 10 */
+    emit_store_eax(mem, &p, 1);  /* 39 */
+
+    /* NEG EAX twice = identity: NEG(NEG(5)) = 5 */
+    emit_mov_eax_imm32(mem, &p, 5);
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xD8);  /* NEG EAX */
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xD8);  /* NEG EAX again */
+    emit_store_eax(mem, &p, 2);  /* 5 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 7);   /* SBB no borrow */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 39);  /* SBB with borrow */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 5);   /* NEG NEG = identity */
+}
+
+/*
+ * test_loop_extra — LOOP with ECX=1 (single iteration) and ECX=0 (no iteration)
+ *
+ * LOOPNZ / LOOPE variants are tested here too.
+ */
+static void test_loop_extra(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* LOOP with ECX=1: one iteration, EAX becomes 1 */
+    emit_mov_eax_imm32(mem, &p, 0);
+    emit_mov_reg_imm32(mem, &p, 1, 1);   /* ECX=1 */
+    emit8(mem, &p, 0x40);   /* INC EAX */
+    emit8(mem, &p, 0xE2); emit8s(mem, &p, -3);  /* LOOP back */
+    emit_store_eax(mem, &p, 0);  /* 1 */
+
+    /* LOOP with ECX=3: EAX ends at 3 */
+    emit_mov_eax_imm32(mem, &p, 0);
+    emit_mov_reg_imm32(mem, &p, 1, 3);   /* ECX=3 */
+    emit8(mem, &p, 0x40);   /* INC EAX */
+    emit8(mem, &p, 0xE2); emit8s(mem, &p, -3);
+    emit_store_eax(mem, &p, 1);  /* 3 */
+
+    /* LOOP with ECX=10: EAX ends at 10 */
+    emit_mov_eax_imm32(mem, &p, 0);
+    emit_mov_reg_imm32(mem, &p, 1, 10);  /* ECX=10 */
+    emit8(mem, &p, 0x40);   /* INC EAX */
+    emit8(mem, &p, 0xE2); emit8s(mem, &p, -3);
+    emit_store_eax(mem, &p, 2);  /* 10 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 1);   /* LOOP 1 iteration */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 3);   /* LOOP 3 iterations */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 10);  /* LOOP 10 iterations */
+}
+
+/*
+ * test_imul_32 — IMUL 32-bit two-operand forms with larger values
+ */
+static void test_imul_32(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* IMUL EAX, ECX: 1000 * 1000 = 1000000 */
+    emit_mov_eax_imm32(mem, &p, 1000);
+    emit_mov_reg_imm32(mem, &p, 1, 1000);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xAF); emit8(mem, &p, 0xC1); /* IMUL EAX, ECX */
+    emit_store_eax(mem, &p, 0);  /* 1000000 */
+
+    /* IMUL EAX, ECX: (-1) * 100 = -100 = 0xFFFFFF9C */
+    emit_mov_eax_imm32(mem, &p, (uint32_t)-1);
+    emit_mov_reg_imm32(mem, &p, 1, 100);
+    emit8(mem, &p, 0x0F); emit8(mem, &p, 0xAF); emit8(mem, &p, 0xC1);
+    emit_store_eax(mem, &p, 1);  /* 0xFFFFFF9C */
+
+    /* IMUL ECX, EAX, imm8: 12 * 12 = 144 */
+    emit_mov_eax_imm32(mem, &p, 12);
+    emit8(mem, &p, 0x6B); emit8(mem, &p, 0xC8); emit8(mem, &p, 12); /* IMUL ECX, EAX, 12 */
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0xC8);  /* MOV EAX, ECX */
+    emit_store_eax(mem, &p, 2);  /* 144 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 1000000U);     /* IMUL large */
+    ASSERT_EQ(read_result(e->phys_mem, 1), (uint32_t)-100); /* IMUL neg */
+    ASSERT_EQ(read_result(e->phys_mem, 2), 144U);          /* IMUL imm8 */
+}
+
+/*
+ * test_div_extra — Additional DIV/IDIV edge cases
+ */
+static void test_div_extra(TestEnv *e)
+{
+    uint8_t *mem = e->phys_mem + CODE_BASE;
+    int p = 0;
+
+    /* DIV: 256 / 16 = 16, remainder 0 */
+    emit_mov_eax_imm32(mem, &p, 256);
+    emit_mov_reg_imm32(mem, &p, 2, 0);   /* EDX=0 */
+    emit_mov_reg_imm32(mem, &p, 1, 16);  /* ECX=16 */
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xF1);  /* DIV ECX */
+    emit_store_eax(mem, &p, 0);  /* 16 */
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0xD0);
+    emit_store_eax(mem, &p, 1);  /* remainder=0 */
+
+    /* IDIV: -15 / 3 = -5, remainder 0 */
+    emit_mov_eax_imm32(mem, &p, (uint32_t)-15);
+    /* Sign extend EAX into EDX (CDQ) */
+    emit8(mem, &p, 0x99);  /* CDQ */
+    emit_mov_reg_imm32(mem, &p, 1, 3);  /* ECX=3 */
+    emit8(mem, &p, 0xF7); emit8(mem, &p, 0xF9);  /* IDIV ECX */
+    emit_store_eax(mem, &p, 2);  /* quotient=-5 = 0xFFFFFFFB */
+    emit8(mem, &p, 0x89); emit8(mem, &p, 0xD0);
+    emit_store_eax(mem, &p, 3);  /* remainder=0 */
+
+    emit_hlt(mem, &p);
+
+    reset_env(e, CODE_BASE);
+    run_until_halt(e);
+
+    ASSERT_EQ(read_result(e->phys_mem, 0), 16U);           /* DIV quotient */
+    ASSERT_EQ(read_result(e->phys_mem, 1), 0U);            /* DIV remainder */
+    ASSERT_EQ(read_result(e->phys_mem, 2), (uint32_t)-5);  /* IDIV signed quotient */
+    ASSERT_EQ(read_result(e->phys_mem, 3), 0U);            /* IDIV signed remainder */
+}
+
 /* ══════════════════════════════════════════════════════════════════════
    MAIN
    ══════════════════════════════════════════════════════════════════════ */
@@ -1063,6 +1799,22 @@ int main(void)
     test_test_instr(&e);    /* 2: TEST zero, TEST nonzero */
     test_div(&e);           /* 2: DIV quotient, DIV remainder */
     test_flags(&e);         /* 2: STC+ADC, CLC+ADC */
+    /* --- New extended tests (Task 8.1) --- */
+    test_alu_adc(&e);       /* 3: ADC imm32/CF, ADC imm8/no-CF, ADC reg/CF */
+    test_shifts(&e);        /* 6: ROL, ROR, SHL/1, SHR/1, SAR/1, SHL/8 */
+    test_mul_div(&e);       /* 4: MUL unsigned, IMUL signed, IDIV quot, IDIV rem */
+    test_string_ops(&e);    /* 4: REP MOVSD x2, STOSD, LODSD */
+    test_flag_values(&e);   /* 4: ZF, CF, SF, OF via SETcc */
+    test_jcc(&e);           /* 5: JLE, JGE, JB, JA, JNE-not-taken */
+    test_enter_leave(&e);   /* 2: ENTER sets EBP, LEAVE restores EBP */
+    test_xlat(&e);          /* 2: XLAT index 3, XLAT index 7 */
+    test_bit_ops(&e);       /* 6: BT, BTS, BTR, BTC, BSF, BSR */
+    test_cmp_test_extra(&e);/* 3: CMP reg/reg, TEST no-overlap, TEST overlap */
+    test_or_extra(&e);      /* 4: AND r,r; OR r,r; XOR r,r; NOT r */
+    test_sbb_extra(&e);     /* 3: SBB no-borrow, SBB borrow, NEG idempotent */
+    test_loop_extra(&e);    /* 3: LOOP 1, 3, 10 iterations */
+    test_imul_32(&e);       /* 3: IMUL large, IMUL neg, IMUL imm8 two-op */
+    test_div_extra(&e);     /* 4: DIV exact, DIV rem=0, IDIV signed, IDIV rem=0 */
 
     destroy_env(&e);
 

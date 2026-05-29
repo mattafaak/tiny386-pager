@@ -9,10 +9,18 @@ OBJS = $(CORE_DIR)/i386.o test_cpu.o
 
 TARGET = test_runner
 
-all: $(TARGET)
+# Audio test — standalone binary (no i386.o dependency)
+AUDIO_OBJS = test_audio.o
+AUDIO_TARGET = test_audio
+
+all: $(TARGET) $(AUDIO_TARGET)
 	./$(TARGET)
+	./$(AUDIO_TARGET)
 
 $(TARGET): $(OBJS)
+	$(CC) -o $@ $^ -lm
+
+$(AUDIO_TARGET): $(AUDIO_OBJS)
 	$(CC) -o $@ $^ -lm
 
 $(CORE_DIR)/i386.o: $(CORE_DIR)/i386.c
@@ -21,7 +29,10 @@ $(CORE_DIR)/i386.o: $(CORE_DIR)/i386.c
 test_cpu.o: test_cpu.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+test_audio.o: test_audio.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -f $(OBJS) $(AUDIO_OBJS) $(TARGET) $(AUDIO_TARGET)
 
 .PHONY: all clean
